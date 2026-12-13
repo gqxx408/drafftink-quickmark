@@ -2,8 +2,9 @@
 
 校内局域网线上阅卷系统，**教师机 + 内网服务端 + PostgreSQL** 架构。设计依据见 [`线上阅卷系统技术文档.md`](./线上阅卷系统技术文档.md)。
 
-> 当前进度：**M0 底座**（Docker/PG + SQLx offline + Axum 骨架 + Tauri 2 / Vue 3 invoke）。
-> 验收标准：客户端经 Tauri command 调用内网 API，取回一条模板数据。
+> 当前进度：**M1 模板**（M0 底座 + 拖拽模板编辑器 + jsonb 存取 + 不可变版本管理）。
+> M0 验收：客户端经 Tauri command 调用内网 API 取回模板数据。
+> M1 验收：拖拽定义一套 20 题客观 + 2 题主观模板并保存。
 
 ## 目录结构
 
@@ -11,15 +12,22 @@
 .
 ├── server/                 # Rust 服务端（Axum + SQLx）
 │   ├── migrations/         # 建表 + M0 种子数据
-│   └── src/                # config / error / api
+│   └── src/                # config / error / api / template(校验)
 ├── client/                 # Tauri 2 + Vue 3 客户端
-│   ├── src/                # Vue 3 前端
+│   ├── src/                # Vue 3 前端（components/TemplateEditor.vue）
 │   └── src-tauri/          # Rust 壳 + commands
 ├── .sqlx/                  # SQLx 离线元数据（CI 无数据库编译用）
 ├── data/                   # 基准图 / 扫描图（不入库）
 ├── docker-compose.yml      # PostgreSQL 16（仅本机监听）
 └── .env.example
 ```
+
+## 模板与版本（M1）
+
+- 模板定义存 `templates.definition`（JSONB），坐标用 0~1 相对值（§4.1.1）。
+- **版本不可变**：更新/派生一律 INSERT 新行，旧版本原样保留，历史考试可复现（§4.1.3）。
+- 保存前校验（§4.1.2，前后端同规则）：区块越界、主观题题号重复、客观题区域容纳选项数、客观题题号区间重叠等。
+- 编辑器交互：拖拽画区块；点选后方向键 ±0.001 微调（Shift 为 ±0.01），Delete 删除；右侧改类型/题号/满分/选项。
 
 ## 本地启动
 
@@ -43,7 +51,8 @@ npm run tauri dev
 
 ```bash
 curl http://127.0.0.1:8080/api/health
-curl http://127.0.0.1:8080/api/templates
+curl http://127.0.0.1:8080/api/templates                 # 每个名字的最新版本
+curl http://127.0.0.1:8080/api/templates/1/versions     # 版本历史
 ```
 
 响应遵循统一信封 `{ "code": 0, "data": ..., "message": "" }`（§6.2）。

@@ -3,7 +3,7 @@
 pub mod templates;
 
 use axum::extract::FromRef;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::Json;
 use axum::Router;
 use serde::Serialize;
@@ -53,4 +53,9 @@ pub fn router() -> Router<AppState> {
             "/api/templates/{id}",
             get(templates::get_by_id).put(templates::update),
         )
+        .route(
+            "/api/templates/{id}/versions",
+            get(templates::list_versions),
+        )
+        .route("/api/templates/{id}/derive", post(templates::derive))
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        UPDATE templates\n        SET name = $2, definition = $3, base_image_path = $4, version = version + 1\n        WHERE id = $1\n        RETURNING id, name, version, definition, base_image_path, created_at\n        ",
+  "query": "\n        INSERT INTO templates (name, version, definition, base_image_path)\n        VALUES ($1, $2, $3, $4)\n        RETURNING id, name, version, definition, base_image_path, created_at\n        ",
   "describe": {
     "columns": [
       {
@@ -36,8 +36,8 @@
     ],
     "parameters": {
       "Left": [
-        "Int8",
         "Text",
+        "Int4",
         "Jsonb",
         "Text"
       ]
@@ -51,5 +51,5 @@
       false
     ]
   },
-  "hash": "547aac4e55bec859b2ec0ecfaedfa95330ea22a81e6345366e19c41c2ea728d0"
+  "hash": "933a8b25f4db276375fbc3b9371f880548878a83b59ed836dfb0a95f1d12ebe4"
 }
