@@ -4,6 +4,7 @@
 pub mod api;
 pub mod config;
 pub mod error;
+pub mod image;
 pub mod template;
 
 use sqlx::postgres::PgPoolOptions;

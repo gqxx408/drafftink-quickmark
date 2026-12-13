@@ -128,6 +128,27 @@ async fn derive_template(
     .await
 }
 
+/// 四角点（0~1 相对坐标，TL,TR,BR,BL）
+#[derive(Debug, Serialize, Deserialize, Clone, Copy)]
+pub struct Corner {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AlignRequest {
+    pub template_id: i64,
+    pub image_paths: Vec<String>,
+    pub corner_prior: Option<[Corner; 4]>,
+}
+
+/// POST /api/align —— 批量配准（§4.2）
+#[tauri::command]
+async fn align_scans(payload: AlignRequest) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    let body = serde_json::to_value(&payload).map_err(|e| e.to_string())?;
+    call_api(reqwest::Method::POST, "/api/align", Some(&body)).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -138,6 +159,7 @@ pub fn run() {
             create_template,
             update_template,
             derive_template,
+            align_scans,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

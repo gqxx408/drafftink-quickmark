@@ -7,6 +7,7 @@ import {
   type Template,
 } from "./api";
 import TemplateEditor from "./components/TemplateEditor.vue";
+import AlignView from "./components/AlignView.vue";
 
 const templates = ref<Template[]>([]);
 const error = ref("");
@@ -20,6 +21,7 @@ type EditorState =
   | null;
 const editor = ref<EditorState>(null);
 const editorSource = ref<Template | null>(null);
+const showAlign = ref(false);
 
 // 版本历史
 const versionsFor = ref<number | null>(null);
@@ -72,7 +74,11 @@ onMounted(load);
 
 <template>
   <main>
-    <template v-if="editor">
+    <template v-if="showAlign">
+      <AlignView :templates="templates" @back="showAlign = false" />
+    </template>
+
+    <template v-else-if="editor">
       <TemplateEditor
         :source="editorSource ? {
           id: editor.mode === 'new' ? undefined : editorSource.id,
@@ -90,7 +96,8 @@ onMounted(load);
       <header>
         <h1>QuickMark · 答题卡模板</h1>
         <div class="actions">
-          <button class="primary" @click="startNew">新建模板</button>
+          <button class="primary" @click="showAlign = true">批量配准</button>
+          <button @click="startNew">新建模板</button>
           <button :disabled="loading" @click="load">{{ loading ? "加载中…" : "刷新" }}</button>
         </div>
       </header>

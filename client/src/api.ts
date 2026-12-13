@@ -59,3 +59,37 @@ export function updateTemplate(id: number, payload: UpdateTemplatePayload): Prom
 export function deriveTemplate(id: number, payload: DeriveTemplatePayload): Promise<Template> {
   return unwrap<Template>("derive_template", { id, payload });
 }
+
+export interface Corner {
+  x: number;
+  y: number;
+}
+
+export interface SheetResult {
+  image_path: string;
+  align_status: string;
+  corners: Corner[];
+  blocks: Array<{
+    block_type: string;
+    question_no: number | null;
+    bbox: { x: number; y: number; w: number; h: number };
+  }>;
+  error: string | null;
+  sheet_id: number | null;
+}
+
+export interface AlignSummary {
+  total: number;
+  ok: number;
+  fallback: number;
+  failed: number;
+  sheets: SheetResult[];
+}
+
+export function alignScans(payload: {
+  template_id: number;
+  image_paths: string[];
+  corner_prior?: Corner[] | null;
+}): Promise<AlignSummary> {
+  return unwrap<AlignSummary>("align_scans", payload);
+}

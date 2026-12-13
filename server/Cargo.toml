@@ -13,5 +13,8 @@ serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 anyhow = "1"
+# M2 图像配准：纯 Rust 方案（文档 §12 备选），零系统依赖，CI 无需装 OpenCV
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+rayon = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
