@@ -1,0 +1,267 @@
+<script setup lang="ts">
+/**
+ * 统计与发布面板（技术文档 §4.5 / §4.6）
+ * - 名册导入 + 答题卡绑定（M4 前置）
+ * - PG 窗口函数统计：平均分/得分率/分数段/排名
+ * - 一键发布离线查询包（PBKDF2+AES-GCM 单文件 HTML）
+ */
+import { onMounted, ref } from "vue";
+import {
+  examStatistics,
+  importRoster,
+  listPackages,
+  listSheets,
+  listStudents,
+  bindSheets,
+  publishPackage,
+  type Statistics,
+} from "../api";
+
+const props = defineProps<{ examId: number; examName: string }>();
+const emit = defineEmits<{ back: [] }>();
+
+const stats = ref<Statistics | null>(null);
+const students = ref<Array<{ id: number; student_no: string; name: string; class_id: string }>>([]);
+const sheets = ref<Array<{ id: number; student_no: string | null; student_name: string | null; total_score: number }>>([]);
+const packages = ref<Array<{ id: number; file_name: string; sha256: string }>>([]);
+const rosterText = ref("");
+const queryCode = ref("");
+const busy = ref(false);
+const status = ref("");
+const error = ref("");
+const tab = ref<"stats" | "bind" | "publish">("stats");
+
+async function loadStats() {
+  error.value = "";
+  try {
+    stats.value = await examStatistics(props.examId);
+  } catch (e) {
+    error.value = String(e);
+  }
+}
+
+async function loadStudents() {
+  try {
+    students.value = await listStudents();
+    sheets.value = await listSheets(props.examId);
+  } catch (e) {
+    error.value = String(e);
+  }
+}
+
+async function loadPackages() {
+  try {
+    packages.value = await listPackages(props.examId);
+  } catch (e) {
+    error.value = String(e);
+  }
+}
+
+async function doImport() {
+  busy.value = true;
+  error.value = "";
+  try {
+    // 每行：学号,姓名,班级
+    const rows = rosterText.value
+      .split(/[\r\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const [student_no, name, class_id] = line.split(/[,，\t]/).map((s) => s.trim());
+        return { student_no, name, class_id: class_id || "default" };
+      })
+      .filter((r) => r.student_no && r.name);
+    if (!rows.length) throw new Error("没有有效的名册行（格式：学号,姓名,班级）");
+    const r = (await importRoster(rows)) as { imported: number };
+    status.value = `导入 ${r.imported} 名学生`;
+    await loadStudents();
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function doBind() {
+  busy.value = true;
+  error.value = "";
+  try {
+    // 按答题卡顺序依次绑定学号（表格中每行一个下拉选择）
+    const bindings = sheets.value
+      .filter((s) => s.student_no)
+      .map((s) => ({ sheet_id: s.id, student_no: s.student_no! }));
+    if (!bindings.length) throw new Error("请先为答题卡选择学号");
+    await bindSheets(props.examId, bindings);
+    status.value = `绑定 ${bindings.length} 张答题卡`;
+    await loadStudents();
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+function setStudent(sheet: { student_no: string | null }, no: string) {
+  sheet.student_no = no || null;
+}
+
+async function doPublish() {
+  if (!queryCode.value) {
+    error.value = "请设置查询码（与学号分开告知学生）";
+    return;
+  }
+  busy.value = true;
+  error.value = "";
+  try {
+    const r = await publishPackage(props.examId, queryCode.value);
+    status.value = `已生成 ${r.student_count} 人查询包：${r.file_name}（${(r.size_bytes / 1024).toFixed(0)} KB）\n路径：${r.file_path}\nsha256：${r.sha256}`;
+    await loadPackages();
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+function pct(v: number): string {
+  return (v * 100).toFixed(1) + "%";
+}
+
+onMounted(() => {
+  void loadStats();
+  void loadStudents();
+  void loadPackages();
+});
+</script>
+
+<template>
+  <div class="stats-panel">
+    <header>
+      <div>
+        <h2>{{ props.examName }} · 统计与发布</h2>
+        <p class="muted mono">exam #{{ props.examId }}</p>
+      </div>
+      <button class="ghost" @click="emit('back')">返回</button>
+    </header>
+
+    <div class="tabs">
+      <button :class="{ active: tab === 'stats' }" @click="tab = 'stats'">统计</button>
+      <button :class="{ active: tab === 'bind' }" @click="tab = 'bind'; loadStudents()">名册与绑定</button>
+      <button :class="{ active: tab === 'publish' }" @click="tab = 'publish'; loadPackages()">发布查询包</button>
+    </div>
+
+    <p v-if="error" class="error">{{ error }}</p>
+    <pre v-if="status" class="status">{{ status }}</pre>
+
+    <!-- 统计 -->
+    <template v-if="tab === 'stats'">
+      <button :disabled="busy" @click="loadStats">刷新统计</button>
+      <template v-if="stats">
+        <div class="cards">
+          <div class="card metric"><span class="muted">参考人数</span><strong>{{ stats.student_count }}</strong></div>
+          <div class="card metric"><span class="muted">班级平均</span><strong>{{ stats.class_avg.toFixed(1) }}</strong></div>
+          <div class="card metric"><span class="muted">最高 / 最低</span><strong>{{ stats.max_total.toFixed(0) }} / {{ stats.min_total.toFixed(0) }}</strong></div>
+        </div>
+
+        <h3>分数段分布</h3>
+        <div class="card">
+          <div v-for="b in stats.distribution" :key="b.bucket" class="bar-row">
+            <span class="mono bar-label">{{ b.bucket }}</span>
+            <div class="bar-track"><div class="bar" :style="{ width: (b.count / stats.student_count * 100) + '%' }"></div></div>
+            <span class="mono">{{ b.count }}</span>
+          </div>
+        </div>
+
+        <h3>题目得分率</h3>
+        <div class="card">
+          <div v-for="q in stats.questions" :key="q.question_no" class="bar-row">
+            <span class="mono bar-label">Q{{ q.question_no }}</span>
+            <div class="bar-track"><div class="bar" :style="{ width: pct(q.rate) }"></div></div>
+            <span class="mono">{{ pct(q.rate) }}</span>
+          </div>
+        </div>
+
+        <h3>学生排名（窗口函数 RANK）</h3>
+        <div class="card">
+          <table>
+            <thead><tr><th>排名</th><th>学号</th><th>姓名</th><th>总分</th><th>超过</th></tr></thead>
+            <tbody>
+              <tr v-for="s in stats.students" :key="s.student_id">
+                <td class="mono">{{ s.class_rank }}</td>
+                <td class="mono">{{ s.student_no }}</td>
+                <td>{{ s.name }}</td>
+                <td class="mono">{{ s.total.toFixed(1) }}</td>
+                <td class="mono">{{ pct(s.percentile) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+    </template>
+
+    <!-- 名册与绑定 -->
+    <template v-else-if="tab === 'bind'">
+      <h3>导入名册</h3>
+      <p class="muted">每行一条：学号,姓名,班级（逗号可用中文逗号或 Tab）</p>
+      <textarea v-model="rosterText" rows="5" placeholder="202601001,张三,六(1)班" />
+      <button :disabled="busy" @click="doImport">导入名册</button>
+
+      <h3>答题卡绑定</h3>
+      <p class="muted">每张答题卡选择一个学号；统计与查询包仅包含已绑定学生。</p>
+      <div class="card">
+        <div v-for="s in sheets" :key="s.id" class="bind-row">
+          <span class="mono">sheet #{{ s.id }}</span>
+          <span class="muted">{{ s.total_score.toFixed(1) }} 分</span>
+          <select :value="s.student_no || ''" @change="setStudent(s, ($event.target as HTMLSelectElement).value)">
+            <option value="">— 未绑定 —</option>
+            <option v-for="st in students" :key="st.id" :value="st.student_no">{{ st.student_no }} {{ st.name }}</option>
+          </select>
+        </div>
+        <p v-if="!sheets.length" class="muted">暂无答题卡。</p>
+      </div>
+      <button class="primary" :disabled="busy" @click="doBind">保存绑定</button>
+    </template>
+
+    <!-- 发布 -->
+    <template v-else>
+      <h3>发布离线查询包</h3>
+      <p class="muted">全班数据按学号+查询码派生密钥（PBKDF2）后 AES-GCM 加密，渲染为单文件 HTML；零网络请求，发班级群即可查分。</p>
+      <label>查询码 <input v-model="queryCode" type="password" placeholder="如：班级统一码，与学号分开告知" /></label>
+      <button class="primary" :disabled="busy" @click="doPublish">{{ busy ? "生成中…" : "生成查询包" }}</button>
+
+      <h3>发布记录</h3>
+      <div v-for="p in packages" :key="p.id" class="card pkg">
+        <span class="mono">#{{ p.id }} {{ p.file_name }}</span>
+        <span class="muted mono">sha256 {{ p.sha256.slice(0, 16) }}…</span>
+      </div>
+      <p v-if="!packages.length" class="muted">尚未发布。</p>
+      <p class="note">安全边界：单文件内含全班加密数据，仅防随手翻看/误传泄露，不抗专业破解。查询码与文件分开保存，不外传。</p>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+header { display: flex; justify-content: space-between; align-items: flex-start; }
+h2 { font-size: 20px; margin: 0; }
+h3 { font-size: 15px; margin: 22px 0 10px; }
+.tabs { display: flex; gap: 8px; margin: 16px 0; }
+.tabs .active { background: #2a6df4; }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }
+.metric { display: flex; flex-direction: column; gap: 4px; }
+.metric strong { font-size: 28px; }
+.bar-row { display: grid; grid-template-columns: 80px 1fr 60px; gap: 10px; align-items: center; margin: 6px 0; font-size: 13px; }
+.bar-track { background: #1c1f27; border-radius: 4px; height: 12px; overflow: hidden; }
+.bar { background: #2a6df4; height: 100%; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #2e3340; }
+th { color: #9aa0aa; font-weight: 500; }
+.bind-row { display: grid; grid-template-columns: 100px 80px 1fr; gap: 10px; align-items: center; margin: 6px 0; font-size: 13px; }
+select, textarea, input { background: #12141a; color: #e8eaed; border: 1px solid #2e3340; border-radius: 5px; padding: 7px 9px; font: inherit; width: 100%; }
+label { display: block; font-size: 12px; color: #9aa0aa; margin: 10px 0; }
+.pkg { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.status { color: #3fb950; white-space: pre-wrap; font-size: 12px; }
+.note { color: #9aa0aa; font-size: 12px; border-top: 1px solid #2e3340; padding-top: 12px; margin-top: 20px; }
+.error { color: #ff6b6b; }
+.ghost { background: transparent; border: 1px solid #2e3340; }
+@media (max-width: 700px) { .cards { grid-template-columns: 1fr; } }
+</style>

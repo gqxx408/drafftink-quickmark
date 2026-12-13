@@ -16,5 +16,13 @@ anyhow = "1"
 # M2 图像配准：纯 Rust 方案（文档 §12 备选），零系统依赖，CI 无需装 OpenCV
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 rayon = "1"
+# M4 统计与离线查询包：tera 渲染 / PBKDF2+AES-GCM 加密（与浏览器 Web Crypto 对齐）
+tera = "1"
+aes-gcm = "0.10"
+pbkdf2 = { version = "0.12", features = ["hmac"] }
+sha2 = "0.10"
+base64 = "0.22"
+hex = "0.4"
+rand = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

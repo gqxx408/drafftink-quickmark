@@ -233,6 +233,50 @@ async fn finalize_exam(id: i64) -> Result<ApiEnvelope<serde_json::Value>, String
     .await
 }
 
+// ── M4 统计与发布 commands ───────────────────────────────────
+
+/// POST /api/students —— 批量导入名册
+#[tauri::command]
+async fn import_roster(payload: serde_json::Value) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(reqwest::Method::POST, "/api/students", Some(&payload)).await
+}
+
+/// GET /api/students —— 名册
+#[tauri::command]
+async fn list_students() -> Result<ApiEnvelope<Vec<serde_json::Value>>, String> {
+    call_api(reqwest::Method::GET, "/api/students", None).await
+}
+
+/// GET /api/exams/{id}/sheets —— 答题卡绑定状态
+#[tauri::command]
+async fn list_sheets(id: i64) -> Result<ApiEnvelope<Vec<serde_json::Value>>, String> {
+    call_api(reqwest::Method::GET, &format!("/api/exams/{id}/sheets"), None).await
+}
+
+/// POST /api/exams/{id}/bind —— 批量绑定学生
+#[tauri::command]
+async fn bind_sheets(id: i64, payload: serde_json::Value) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(reqwest::Method::POST, &format!("/api/exams/{id}/bind"), Some(&payload)).await
+}
+
+/// GET /api/exams/{id}/statistics —— 统计
+#[tauri::command]
+async fn exam_statistics(id: i64) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(reqwest::Method::GET, &format!("/api/exams/{id}/statistics"), None).await
+}
+
+/// POST /api/exams/{id}/publish —— 生成离线查询包
+#[tauri::command]
+async fn publish_package(id: i64, payload: serde_json::Value) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(reqwest::Method::POST, &format!("/api/exams/{id}/publish"), Some(&payload)).await
+}
+
+/// GET /api/exams/{id}/packages —— 发布记录
+#[tauri::command]
+async fn list_packages(id: i64) -> Result<ApiEnvelope<Vec<serde_json::Value>>, String> {
+    call_api(reqwest::Method::GET, &format!("/api/exams/{id}/packages"), None).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -253,6 +297,13 @@ pub fn run() {
             marking_next,
             submit_subjective,
             finalize_exam,
+            import_roster,
+            list_students,
+            list_sheets,
+            bind_sheets,
+            exam_statistics,
+            publish_package,
+            list_packages,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

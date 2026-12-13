@@ -2,6 +2,9 @@
 
 pub mod align;
 pub mod marking;
+pub mod publish;
+pub mod statistics;
+pub mod students;
 pub mod templates;
 
 use axum::extract::FromRef;
@@ -62,4 +65,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/templates/{id}/derive", post(templates::derive))
         .route("/api/align", post(align::align))
         .merge(marking::router())
+        .merge(students::router())
+        .merge(statistics::router())
+        .merge(publish::router())
 }

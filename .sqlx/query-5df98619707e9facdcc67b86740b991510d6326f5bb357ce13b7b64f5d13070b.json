@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT a.id, a.student_id, s.student_no, s.name AS student_name,\n               a.align_status, a.total_score::float8 AS \"total_score!\"\n        FROM answer_sheets a\n        LEFT JOIN students s ON s.id = a.student_id\n        WHERE a.exam_id = $1\n        ORDER BY a.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "student_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "student_no",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "student_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "align_status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "total_score!",
+        "type_info": "Float8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "5df98619707e9facdcc67b86740b991510d6326f5bb357ce13b7b64f5d13070b"
+}

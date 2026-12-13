@@ -9,6 +9,7 @@ import {
 import TemplateEditor from "./components/TemplateEditor.vue";
 import AlignView from "./components/AlignView.vue";
 import MarkingWorkbench from "./components/MarkingWorkbench.vue";
+import StatsPanel from "./components/StatsPanel.vue";
 import {
   createExam,
   listExams,
@@ -34,6 +35,7 @@ const showAlign = ref(false);
 const exams = ref<Exam[]>([]);
 const showExams = ref(false);
 const markingExam = ref<Exam | null>(null);
+const statsExam = ref<Exam | null>(null);
 const newExamName = ref("");
 const newExamSubject = ref("数学");
 const newExamTemplate = ref<number | null>(null);
@@ -145,7 +147,15 @@ onMounted(load);
 
 <template>
   <main>
-    <template v-if="markingExam">
+    <template v-if="statsExam">
+      <StatsPanel
+        :exam-id="statsExam.id"
+        :exam-name="statsExam.name"
+        @back="statsExam = null"
+      />
+    </template>
+
+    <template v-else-if="markingExam">
       <MarkingWorkbench
         :exam-id="markingExam.id"
         :exam-name="markingExam.name"
@@ -180,6 +190,7 @@ onMounted(load);
             <div class="row">
               <button @click="seedAnswers(e)">写入标准答案</button>
               <button class="primary" @click="markingExam = e">进入阅卷</button>
+              <button @click="statsExam = e">统计/发布</button>
             </div>
           </div>
           <p class="muted">{{ e.subject }} · 模板 {{ e.template_id }} v{{ e.template_version }} · {{ e.status }}</p>

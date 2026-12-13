@@ -165,3 +165,44 @@ export function submitSubjective(scores: Array<{ sheet_id: number; question_no: 
 export function finalizeExam(id: number): Promise<unknown> {
   return unwrap("finalize_exam", { id });
 }
+
+// ── M4 统计与发布 ────────────────────────────────────────────
+
+export interface Statistics {
+  exam_id: number;
+  student_count: number;
+  class_avg: number;
+  max_total: number;
+  min_total: number;
+  distribution: Array<{ bucket: string; count: number }>;
+  questions: Array<{ question_no: number; avg: number; full_score: number; rate: number }>;
+  students: Array<{ student_id: number; student_no: string; name: string; total: number; class_rank: number; percentile: number }>;
+}
+
+export function importRoster(students: Array<{ student_no: string; name: string; class_id: string }>): Promise<unknown> {
+  return unwrap("import_roster", { payload: { students } });
+}
+
+export function listStudents(): Promise<Array<{ id: number; student_no: string; name: string; class_id: string; active: boolean }>> {
+  return unwrap("list_students");
+}
+
+export function listSheets(id: number): Promise<Array<{ id: number; student_id: number | null; student_no: string | null; student_name: string | null; align_status: string; total_score: number }>> {
+  return unwrap("list_sheets", { id });
+}
+
+export function bindSheets(id: number, bindings: Array<{ sheet_id: number; student_no: string }>): Promise<unknown> {
+  return unwrap("bind_sheets", { id, payload: { bindings } });
+}
+
+export function examStatistics(id: number): Promise<Statistics> {
+  return unwrap("exam_statistics", { id });
+}
+
+export function publishPackage(id: number, queryCode: string): Promise<{ package_id: number; file_name: string; file_path: string; sha256: string; student_count: number; size_bytes: number }> {
+  return unwrap("publish_package", { id, payload: { query_code: queryCode } });
+}
+
+export function listPackages(id: number): Promise<Array<{ id: number; file_name: string; sha256: string; created_at: string }>> {
+  return unwrap("list_packages", { id });
+}
