@@ -8,6 +8,13 @@ import {
 } from "./api";
 import TemplateEditor from "./components/TemplateEditor.vue";
 import AlignView from "./components/AlignView.vue";
+import MarkingWorkbench from "./components/MarkingWorkbench.vue";
+import {
+  createExam,
+  listExams,
+  putAnswers,
+  type Exam,
+} from "./api";
 
 const templates = ref<Template[]>([]);
 const error = ref("");
@@ -22,6 +29,70 @@ type EditorState =
 const editor = ref<EditorState>(null);
 const editorSource = ref<Template | null>(null);
 const showAlign = ref(false);
+
+// 阅卷考试选择
+const exams = ref<Exam[]>([]);
+const showExams = ref(false);
+const markingExam = ref<Exam | null>(null);
+const newExamName = ref("");
+const newExamSubject = ref("数学");
+const newExamTemplate = ref<number | null>(null);
+const examError = ref("");
+
+async function loadExams() {
+  try {
+    exams.value = await listExams();
+  } catch (e) {
+    examError.value = String(e);
+  }
+}
+
+async function addExam() {
+  examError.value = "";
+  if (!newExamName.value.trim() || newExamTemplate.value === null) {
+    examError.value = "请填写考试名并选择模板";
+    return;
+  }
+  try {
+    const t = templates.value.find((t) => t.id === newExamTemplate.value);
+    const created = await createExam({
+      name: newExamName.value.trim(),
+      subject: newExamSubject.value,
+      template_id: newExamTemplate.value!,
+      template_version: t?.version ?? 1,
+    });
+    newExamName.value = "";
+    await loadExams();
+    exam.value = created;
+  } catch (e) {
+    examError.value = String(e);
+  }
+}
+
+const exam = ref<Exam | null>(null);
+
+async function seedAnswers(e: Exam) {
+  examError.value = "";
+  try {
+    const t = await fetchTemplate(e.template_id);
+    const def = t.definition as { blocks?: Array<Record<string, unknown>> };
+    const answers: Array<{ question_no: number; q_type: string; answer?: string; full_score: number }> = [];
+    for (const b of def.blocks ?? []) {
+      if (b.type === "objective") {
+        const start = Number(b.start ?? 1);
+        for (let i = 0; i < Number(b.questions ?? 0); i++) {
+          answers.push({ question_no: start + i, q_type: "objective", answer: "A", full_score: 2 });
+        }
+      } else if (b.type === "subjective") {
+        answers.push({ question_no: Number(b.id), q_type: "subjective", full_score: Number(b.full_score ?? 10) });
+      }
+    }
+    await putAnswers(e.id, answers);
+    exam.value = e;
+  } catch (err) {
+    examError.value = String(err);
+  }
+}
 
 // 版本历史
 const versionsFor = ref<number | null>(null);
@@ -74,7 +145,50 @@ onMounted(load);
 
 <template>
   <main>
-    <template v-if="showAlign">
+    <template v-if="markingExam">
+      <MarkingWorkbench
+        :exam-id="markingExam.id"
+        :exam-name="markingExam.name"
+        @back="markingExam = null"
+      />
+    </template>
+
+    <template v-else-if="showExams">
+      <header>
+        <h1>考试与阅卷</h1>
+        <button class="ghost" @click="showExams = false">返回模板</button>
+      </header>
+      <section class="exam-new card">
+        <h2>新建考试</h2>
+        <div class="row">
+          <label>名称 <input v-model="newExamName" placeholder="如：六年级数学期中" /></label>
+          <label>科目 <input v-model="newExamSubject" /></label>
+          <label>模板
+            <select v-model.number="newExamTemplate">
+              <option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }} v{{ t.version }}</option>
+            </select>
+          </label>
+          <button class="primary" @click="addExam">创建</button>
+        </div>
+        <p v-if="examError" class="error">{{ examError }}</p>
+      </section>
+      <p v-if="exam && !markingExam" class="muted">考试 #{{ exam.id }} 已就绪，可写入标准答案或进入阅卷。</p>
+      <section v-if="exams.length" class="list">
+        <article v-for="e in exams" :key="e.id" class="card">
+          <div class="card-head">
+            <h2>{{ e.name }} <span class="muted mono">#{{ e.id }}</span></h2>
+            <div class="row">
+              <button @click="seedAnswers(e)">写入标准答案</button>
+              <button class="primary" @click="markingExam = e">进入阅卷</button>
+            </div>
+          </div>
+          <p class="muted">{{ e.subject }} · 模板 {{ e.template_id }} v{{ e.template_version }} · {{ e.status }}</p>
+        </article>
+      </section>
+      <p v-else class="muted">暂无考试。</p>
+    </template>
+
+    <template v-else-if="showAlign">
       <AlignView :templates="templates" @back="showAlign = false" />
     </template>
 
@@ -96,7 +210,8 @@ onMounted(load);
       <header>
         <h1>QuickMark · 答题卡模板</h1>
         <div class="actions">
-          <button class="primary" @click="showAlign = true">批量配准</button>
+          <button class="primary" @click="showExams = true; loadExams()">考试 / 阅卷</button>
+          <button @click="showAlign = true">批量配准</button>
           <button @click="startNew">新建模板</button>
           <button :disabled="loading" @click="load">{{ loading ? "加载中…" : "刷新" }}</button>
         </div>
@@ -146,4 +261,8 @@ h2 { font-size: 17px; margin: 0; }
 .version-row { display: flex; gap: 16px; font-size: 12px; }
 .error { color: #ff6b6b; }
 .ghost { background: transparent; border: 1px solid #2e3340; }
+.exam-new { margin: 20px 0; }
+.exam-new h2 { margin-bottom: 12px; }
+.exam-new label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #9aa0aa; }
+.exam-new input, .exam-new select { background: #12141a; color: #e8eaed; border: 1px solid #2e3340; border-radius: 5px; padding: 6px 8px; font: inherit; }
 </style>

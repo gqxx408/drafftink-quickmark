@@ -49,7 +49,10 @@ impl IntoResponse for AppError {
         let code = self.code();
         // 数据库底层错误不回显细节，避免泄露连接串 / 表结构
         let message = match &self {
-            AppError::Database(_) => "数据库错误".to_string(),
+            AppError::Database(e) => {
+                tracing::error!(error = %e, "database error");
+                "数据库错误".to_string()
+            }
             other => other.to_string(),
         };
         (status, Json(json!({ "code": code, "data": null, "message": message }))).into_response()

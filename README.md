@@ -2,10 +2,11 @@
 
 校内局域网线上阅卷系统，**教师机 + 内网服务端 + PostgreSQL** 架构。设计依据见 [`线上阅卷系统技术文档.md`](./线上阅卷系统技术文档.md)。
 
-> 当前进度：**M2 配准**（M0 底座 + M1 模板 + 批量配准/自动切区块）。
+> 当前进度：**M3 阅卷**（M0 底座 + M1 模板 + M2 配准 + 选择题识别/复核 + 主观题键盘流）。
 > M0 验收：客户端经 Tauri command 调用内网 API 取回模板数据。
 > M1 验收：拖拽定义一套 20 题客观 + 2 题主观模板并保存。
 > M2 验收：一批 50 张歪斜扫描图，零逐区块框选，切图正确率 ≥ 98%。
+> M3 验收：单场考试完整批完，键盘流可用。
 
 ## 目录结构
 
@@ -40,6 +41,20 @@
   - 配准失败标记 `fallback`，返回归一化四角供前端拖动校正；校正参数可作为同批次 `corner_prior` 先验（§4.2.4）。
   - 传 `exam_id` 时结果落 `answer_sheets` / `sheet_blocks`（含配准矩阵与 bbox）。
 - 验收测试：`cargo test --release -p quickmark-server --test align_accuracy`，50 张合成歪斜图验证切块命中率 ≥ 98%。
+
+## 阅卷（M3）
+
+**客观题仅选择题**（用户约定）：`objective` 区块按 questions × options 网格计算填涂度；
+单填自动判分，空填/多填/两框接近进存疑复核队列（§4.3）。
+识别用相对判据（最高格需明显压过次高格），抵抗配准残差导致的填涂度漂移。
+
+- `POST /api/exams` / `POST /api/exams/{id}/answers`：建考试、写标准答案
+- `POST /api/exams/{id}/recognize`：选择题识别入库 `objective_answers`
+- `GET /api/exams/{id}/uncertain` / `POST /api/review/objective`：存疑复核队列与批量确认
+- `GET /api/exams/{id}/marking/next` / `POST /api/marking/subjective`：主观题预取下一张 + 给分批注（§4.4）
+- `POST /api/exams/{id}/finalize`：按 sheet 汇总总分（相关子查询，避免两张明细表笛卡尔积重复计分）
+
+客户端工作台：数字键给分、Enter 提交并下一份、J/K 翻页、Esc 撤销；复核页只展示存疑项。
 
 ## 本地启动
 

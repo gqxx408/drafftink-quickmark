@@ -149,6 +149,90 @@ async fn align_scans(payload: AlignRequest) -> Result<ApiEnvelope<serde_json::Va
     call_api(reqwest::Method::POST, "/api/align", Some(&body)).await
 }
 
+// ── M3 阅卷 commands ──────────────────────────────────────────
+
+/// POST /api/exams —— 创建考试
+#[tauri::command]
+async fn create_exam(payload: serde_json::Value) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(reqwest::Method::POST, "/api/exams", Some(&payload)).await
+}
+
+/// GET /api/exams —— 考试列表
+#[tauri::command]
+async fn list_exams() -> Result<ApiEnvelope<Vec<serde_json::Value>>, String> {
+    call_api(reqwest::Method::GET, "/api/exams", None).await
+}
+
+/// POST /api/exams/{id}/answers —— 批量标准答案
+#[tauri::command]
+async fn put_answers(
+    id: i64,
+    payload: serde_json::Value,
+) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(
+        reqwest::Method::POST,
+        &format!("/api/exams/{id}/answers"),
+        Some(&payload),
+    )
+    .await
+}
+
+/// POST /api/exams/{id}/recognize —— 选择题识别
+#[tauri::command]
+async fn recognize_exam(id: i64) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(
+        reqwest::Method::POST,
+        &format!("/api/exams/{id}/recognize"),
+        None,
+    )
+    .await
+}
+
+/// GET /api/exams/{id}/uncertain —— 存疑复核队列
+#[tauri::command]
+async fn uncertain_queue(id: i64) -> Result<ApiEnvelope<Vec<serde_json::Value>>, String> {
+    call_api(
+        reqwest::Method::GET,
+        &format!("/api/exams/{id}/uncertain"),
+        None,
+    )
+    .await
+}
+
+/// POST /api/review/objective —— 批量确认存疑项
+#[tauri::command]
+async fn review_objective(payload: serde_json::Value) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(reqwest::Method::POST, "/api/review/objective", Some(&payload)).await
+}
+
+/// GET /api/exams/{id}/marking/next —— 下一份待阅主观题切片
+#[tauri::command]
+async fn marking_next(id: i64) -> Result<ApiEnvelope<Option<serde_json::Value>>, String> {
+    call_api(
+        reqwest::Method::GET,
+        &format!("/api/exams/{id}/marking/next"),
+        None,
+    )
+    .await
+}
+
+/// POST /api/marking/subjective —— 提交主观题给分
+#[tauri::command]
+async fn submit_subjective(payload: serde_json::Value) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(reqwest::Method::POST, "/api/marking/subjective", Some(&payload)).await
+}
+
+/// POST /api/exams/{id}/finalize —— 汇总总分
+#[tauri::command]
+async fn finalize_exam(id: i64) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(
+        reqwest::Method::POST,
+        &format!("/api/exams/{id}/finalize"),
+        None,
+    )
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -160,6 +244,15 @@ pub fn run() {
             update_template,
             derive_template,
             align_scans,
+            create_exam,
+            list_exams,
+            put_answers,
+            recognize_exam,
+            uncertain_queue,
+            review_objective,
+            marking_next,
+            submit_subjective,
+            finalize_exam,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

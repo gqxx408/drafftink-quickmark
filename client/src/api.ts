@@ -90,6 +90,78 @@ export function alignScans(payload: {
   template_id: number;
   image_paths: string[];
   corner_prior?: Corner[] | null;
+  exam_id?: number | null;
 }): Promise<AlignSummary> {
   return unwrap<AlignSummary>("align_scans", payload);
+}
+
+// ── M3 阅卷 ────────────────────────────────────────────────
+
+export interface Exam {
+  id: number;
+  name: string;
+  subject: string;
+  template_id: number;
+  template_version: number;
+  status: string;
+}
+
+export interface UncertainItem {
+  sheet_id: number;
+  question_no: number;
+  detected: string | null;
+  image_path: string | null;
+}
+
+export interface MarkingSlice {
+  sheet_id: number;
+  question_no: number;
+  full_score: number;
+  image_path: string;
+  existing_score: number | null;
+  existing_comment: string | null;
+}
+
+export function listExams(): Promise<Exam[]> {
+  return unwrap<Exam[]>("list_exams");
+}
+
+export function createExam(payload: {
+  name: string;
+  subject: string;
+  template_id: number;
+  template_version: number;
+}): Promise<Exam> {
+  return unwrap<Exam>("create_exam", payload);
+}
+
+export function putAnswers(
+  id: number,
+  answers: Array<{ question_no: number; q_type: string; answer?: string; full_score: number }>,
+): Promise<unknown> {
+  return unwrap("put_answers", { id, payload: { answers } });
+}
+
+export function recognizeExam(id: number): Promise<{ recognized: number; uncertain: number }> {
+  return unwrap("recognize_exam", { id });
+}
+
+export function uncertainQueue(id: number): Promise<UncertainItem[]> {
+  return unwrap<UncertainItem[]>("uncertain_queue", { id });
+}
+
+export function reviewObjective(items: Array<{ sheet_id: number; question_no: number; answer: string }>): Promise<unknown> {
+  return unwrap("review_objective", { payload: { items } });
+}
+
+export function markingNext(id: number): Promise<MarkingSlice | null> {
+  return unwrap<MarkingSlice | null>("marking_next", { id });
+}
+
+export function submitSubjective(scores: Array<{ sheet_id: number; question_no: number; score: number; comment?: string }>): Promise<unknown> {
+  return unwrap("submit_subjective", { payload: { scores } });
+}
+
+export function finalizeExam(id: number): Promise<unknown> {
+  return unwrap("finalize_exam", { id });
 }

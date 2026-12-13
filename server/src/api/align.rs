@@ -48,6 +48,31 @@ pub struct AlignSummary {
     pub sheets: Vec<SheetResult>,
 }
 
+/// 把 warp 后的区块按 bbox 切成 PNG 落盘（§4.2.1 步骤 6「区块图像落盘」）。
+/// 返回与 outcome.blocks 同序的相对文件路径列表。
+fn save_block_images(
+    aligned: &image::GrayImage,
+    outcome: &AlignOutcome,
+    dir: &std::path::Path,
+    stem: &str,
+) -> AppResult<Vec<String>> {
+    std::fs::create_dir_all(dir)
+        .map_err(|e| AppError::Internal(format!("创建区块目录失败: {e}")))?;
+    let mut paths = Vec::with_capacity(outcome.blocks.len());
+    for (i, block) in outcome.blocks.iter().enumerate() {
+        let b = &block.bbox;
+        let crop = image::imageops::crop_imm(aligned, b.x, b.y, b.w.max(1), b.h.max(1));
+        let name = format!("{stem}_block{:02}_{}.png", i + 1, block.block_type);
+        let path = dir.join(&name);
+        // crop_imm 返回的是视图，需 to_image 得到拥有数据的图像再保存
+        crop.to_image()
+            .save(&path)
+            .map_err(|e| AppError::Internal(format!("保存区块图失败 {name}: {e}")))?;
+        paths.push(path.to_string_lossy().into_owned());
+    }
+    Ok(paths)
+}
+
 /// 落库：answer_sheets + sheet_blocks（§5.2），含配准矩阵与区块 bbox。
 async fn persist_sheet(
     pool: &PgPool,
@@ -55,6 +80,7 @@ async fn persist_sheet(
     image_path: &str,
     outcome: &AlignOutcome,
     batch_id: i64,
+    block_paths: &[String],
 ) -> AppResult<i64> {
     let homography: serde_json::Value = outcome
         .homography
@@ -76,20 +102,22 @@ async fn persist_sheet(
     .fetch_one(pool)
     .await?;
 
-    for block in &outcome.blocks {
+    for (i, block) in outcome.blocks.iter().enumerate() {
         let bbox: serde_json::Value =
             serde_json::to_value(&block.bbox).unwrap_or(serde_json::Value::Null);
+        let block_image = block_paths.get(i).map(String::as_str).unwrap_or(image_path);
         sqlx::query(
             r#"
-            INSERT INTO sheet_blocks (sheet_id, block_type, question_no, image_path, bbox)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO sheet_blocks (sheet_id, block_type, question_no, image_path, bbox, block_index)
+            VALUES ($1, $2, $3, $4, $5, $6)
             "#,
         )
         .bind(sheet_id)
         .bind(&block.block_type)
         .bind(block.question_no)
-        .bind(image_path) // 区块图像路径：M2 先复用源图 + bbox，后续切图落盘时替换为真实文件
+        .bind(block_image)
         .bind(&bbox)
+        .bind(i as i32)
         .execute(pool)
         .await?;
     }
@@ -167,14 +195,31 @@ pub async fn align(
 
     for (path, result) in outcomes {
         match result {
-            Ok((outcome, _aligned)) => {
+            Ok((outcome, aligned)) => {
                 match outcome.align_status.as_str() {
                     "ok" => ok += 1,
                     "fallback" => fallback += 1,
                     _ => failed += 1,
                 }
+                // 区块切图落盘：仅在需要落库或显式给 output_dir 时执行
+                let block_paths = if batch_id.is_some() || payload.output_dir.is_some() {
+                    let base = payload
+                        .output_dir
+                        .as_deref()
+                        .unwrap_or("data/scans/blocks");
+                    let dir = std::path::Path::new(base);
+                    let stem = std::path::Path::new(&path)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("sheet");
+                    save_block_images(&aligned, &outcome, dir, stem)?
+                } else {
+                    Vec::new()
+                };
                 let sheet_id = if let Some((exam_id, bid)) = batch_id {
-                    Some(persist_sheet(&pool, exam_id, &path, &outcome, bid).await?)
+                    Some(
+                        persist_sheet(&pool, exam_id, &path, &outcome, bid, &block_paths).await?,
+                    )
                 } else {
                     None
                 };

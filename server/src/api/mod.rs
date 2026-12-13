@@ -1,6 +1,7 @@
 //! 内网 API 路由（技术文档 §6）。单机形态默认只监听 127.0.0.1，无公网入口。
 
 pub mod align;
+pub mod marking;
 pub mod templates;
 
 use axum::extract::FromRef;
@@ -60,4 +61,5 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/templates/{id}/derive", post(templates::derive))
         .route("/api/align", post(align::align))
+        .merge(marking::router())
 }
