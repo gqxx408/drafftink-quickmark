@@ -206,3 +206,13 @@ export function publishPackage(id: number, queryCode: string): Promise<{ package
 export function listPackages(id: number): Promise<Array<{ id: number; file_name: string; sha256: string; created_at: string }>> {
   return unwrap("list_packages", { id });
 }
+
+// ── M5 双屏 ────────────────────────────────────────────────
+
+export function openStatsWindow(): Promise<void> {
+  return invoke("open_stats_window");
+}
+
+export function pushStats(stats: Statistics): Promise<void> {
+  return invoke("push_stats", { stats });
+}

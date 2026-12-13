@@ -1,14 +1,64 @@
+/* §9 视力友好：正文 >= 14px，高对比度；暗色/亮色双主题（M5） */
 :root {
-  color-scheme: dark;
   font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
-  font-size: 14px; /* §9 视力友好：正文 >= 14px */
+  font-size: 14px;
+
+  /* 暗色（默认，夜间阅卷 §4.4） */
+  --bg: #12141a;
+  --bg-deep: #0b0d11;
+  --card: #1c1f27;
+  --line: #2e3340;
+  --fg: #e8eaed;
+  --muted: #9aa0aa;
+  --blue: #2a6df4;
+  --blue-fg: #06121f;
+  --red: #ff6b6b;
+  --red-soft: #ff9b9b;
+  --red-bg: #6b3030;
+  --green: #3fb950;
+  --amber: #d29922;
+  --purple: #a371f7;
+  --input: #12141a;
+  --hover: #242832;
+  color-scheme: dark;
 }
-body { margin: 0; background: #12141a; color: #e8eaed; }
+
+:root[data-theme="light"] {
+  --bg: #f6f8fa;
+  --bg-deep: #eef1f4;
+  --card: #ffffff;
+  --line: #d0d7de;
+  --fg: #1f2328;
+  --muted: #57606a;
+  --blue: #0969da;
+  --blue-fg: #ffffff;
+  --red: #cf222e;
+  --red-soft: #a40e26;
+  --red-bg: #ffebe9;
+  --green: #1a7f37;
+  --amber: #9a6700;
+  --purple: #8250df;
+  --input: #ffffff;
+  --hover: #eaeef2;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  transition: background .15s, color .15s;
+}
 button {
-  font: inherit; color: inherit; background: #2a6df4; border: 0;
-  border-radius: 6px; padding: 8px 16px; cursor: pointer;
+  font: inherit; color: inherit; background: var(--blue);
+  border: 0; border-radius: 6px; padding: 8px 16px; cursor: pointer;
 }
 button:disabled { opacity: .5; cursor: default; }
-.card { background: #1c1f27; border: 1px solid #2e3340; border-radius: 8px; padding: 16px; }
-.muted { color: #9aa0aa; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
+.muted { color: var(--muted); }
 .mono { font-variant-numeric: tabular-nums; font-family: ui-monospace, monospace; }
+input, select, textarea { background: var(--input); color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; font: inherit; }
+
+/* 主题切换按钮：跟随各视图 header 布局 */
+.theme-toggle { background: transparent; border: 1px solid var(--line); padding: 6px 10px; }

@@ -6,6 +6,8 @@
  * - 一键发布离线查询包（PBKDF2+AES-GCM 单文件 HTML）
  */
 import { onMounted, ref } from "vue";
+import ThemeToggle from "./ThemeToggle.vue";
+import VirtualList from "./VirtualList.vue";
 import {
   examStatistics,
   importRoster,
@@ -14,6 +16,8 @@ import {
   listStudents,
   bindSheets,
   publishPackage,
+  openStatsWindow,
+  pushStats,
   type Statistics,
 } from "../api";
 
@@ -127,6 +131,20 @@ function pct(v: number): string {
   return (v * 100).toFixed(1) + "%";
 }
 
+/** 双屏：打开副窗口并把当前统计推过去（§4.4） */
+async function pushToScreen() {
+  error.value = "";
+  try {
+    await openStatsWindow();
+    const fresh = await examStatistics(props.examId);
+    stats.value = fresh;
+    await pushStats(fresh);
+    status.value = "已推送统计到副屏";
+  } catch (e) {
+    error.value = String(e);
+  }
+}
+
 onMounted(() => {
   void loadStats();
   void loadStudents();
@@ -141,7 +159,11 @@ onMounted(() => {
         <h2>{{ props.examName }} · 统计与发布</h2>
         <p class="muted mono">exam #{{ props.examId }}</p>
       </div>
-      <button class="ghost" @click="emit('back')">返回</button>
+      <div class="actions">
+        <button @click="pushToScreen">推送到副屏</button>
+        <ThemeToggle />
+        <button class="ghost" @click="emit('back')">返回</button>
+      </div>
     </header>
 
     <div class="tabs">
@@ -181,20 +203,30 @@ onMounted(() => {
           </div>
         </div>
 
-        <h3>学生排名（窗口函数 RANK）</h3>
+        <h3>学生排名（窗口函数 RANK · 虚拟滚动）</h3>
         <div class="card">
-          <table>
-            <thead><tr><th>排名</th><th>学号</th><th>姓名</th><th>总分</th><th>超过</th></tr></thead>
-            <tbody>
-              <tr v-for="s in stats.students" :key="s.student_id">
-                <td class="mono">{{ s.class_rank }}</td>
-                <td class="mono">{{ s.student_no }}</td>
-                <td>{{ s.name }}</td>
-                <td class="mono">{{ s.total.toFixed(1) }}</td>
-                <td class="mono">{{ pct(s.percentile) }}</td>
-              </tr>
-            </tbody>
-          </table>
+          <div class="rank-head">
+            <span>排名</span><span>学号</span><span>姓名</span><span>总分</span><span>超过</span>
+          </div>
+          <VirtualList
+            :items="stats.students"
+            :item-height="34"
+            :height="Math.min(360, stats.students.length * 34 + 2)"
+            key-field="student_id"
+          >
+            <template #default="{ item }">
+              <div class="rank-row">
+                <span class="mono">{{ item.class_rank }}</span>
+                <span class="mono">{{ item.student_no }}</span>
+                <span>{{ item.name }}</span>
+                <span class="mono">{{ item.total.toFixed(1) }}</span>
+                <span class="mono">{{ pct(item.percentile) }}</span>
+              </div>
+            </template>
+          </VirtualList>
+          <p class="muted" style="font-size:12px;margin-top:6px">
+            共 {{ stats.students.length }} 人 · 仅渲染视口内行（§5.3 规模 ≤2000）
+          </p>
         </div>
       </template>
     </template>
@@ -245,23 +277,26 @@ header { display: flex; justify-content: space-between; align-items: flex-start;
 h2 { font-size: 20px; margin: 0; }
 h3 { font-size: 15px; margin: 22px 0 10px; }
 .tabs { display: flex; gap: 8px; margin: 16px 0; }
-.tabs .active { background: #2a6df4; }
+.tabs .active { background: var(--blue); }
 .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }
 .metric { display: flex; flex-direction: column; gap: 4px; }
 .metric strong { font-size: 28px; }
 .bar-row { display: grid; grid-template-columns: 80px 1fr 60px; gap: 10px; align-items: center; margin: 6px 0; font-size: 13px; }
-.bar-track { background: #1c1f27; border-radius: 4px; height: 12px; overflow: hidden; }
-.bar { background: #2a6df4; height: 100%; }
+.bar-track { background: var(--card); border-radius: 4px; height: 12px; overflow: hidden; }
+.bar { background: var(--blue); height: 100%; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
-th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #2e3340; }
-th { color: #9aa0aa; font-weight: 500; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 500; }
 .bind-row { display: grid; grid-template-columns: 100px 80px 1fr; gap: 10px; align-items: center; margin: 6px 0; font-size: 13px; }
-select, textarea, input { background: #12141a; color: #e8eaed; border: 1px solid #2e3340; border-radius: 5px; padding: 7px 9px; font: inherit; width: 100%; }
-label { display: block; font-size: 12px; color: #9aa0aa; margin: 10px 0; }
+.rank-head, .rank-row { display: grid; grid-template-columns: 60px 1.4fr 1fr 80px 80px; gap: 8px; align-items: center; padding: 0 8px; font-size: 13px; }
+.rank-head { color: var(--muted); font-size: 12px; height: 28px; border-bottom: 1px solid var(--line); }
+.rank-row { height: 100%; border-bottom: 1px solid var(--line); }
+select, textarea, input { background: var(--input); color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 7px 9px; font: inherit; width: 100%; }
+label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0; }
 .pkg { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
-.status { color: #3fb950; white-space: pre-wrap; font-size: 12px; }
-.note { color: #9aa0aa; font-size: 12px; border-top: 1px solid #2e3340; padding-top: 12px; margin-top: 20px; }
-.error { color: #ff6b6b; }
-.ghost { background: transparent; border: 1px solid #2e3340; }
+.status { color: var(--green); white-space: pre-wrap; font-size: 12px; }
+.note { color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 20px; }
+.error { color: var(--red); }
+.ghost { background: transparent; border: 1px solid var(--line); }
 @media (max-width: 700px) { .cards { grid-template-columns: 1fr; } }
 </style>

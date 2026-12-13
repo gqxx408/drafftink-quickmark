@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::corners::{detect_four_corners, DetectError, Point};
 use super::homography::{solve_homography, warp_gray, Homography};
-use super::preprocess::{binarize, downscale_for_detection, otsu_threshold, to_denoised_gray};
+use super::preprocess::{binarize, downscale_for_detection, otsu_threshold};
 use crate::template::{Block, TemplateDefinition};
 
 /// 检测阶段缩略图最大边长：O(n²) 凸包扫描在 2480×3508 上太慢，缩到 600px 足够定位角点。
@@ -82,9 +82,12 @@ pub fn align_one(
 ) -> Result<(AlignOutcome, image::GrayImage), AlignError> {
     let (src_w, src_h) = (img.width(), img.height());
 
-    // 步骤 2：预处理（灰度 + 去噪 + Otsu 二值化）
-    let gray = to_denoised_gray(img);
-    let small = downscale_for_detection(&gray, DETECT_MAX_SIDE);
+    // 步骤 2：预处理。
+    // 性能（§8 <200ms）：不去噪全尺寸 870 万像素——那纯属浪费，因为去噪只服务角点检测。
+    // 先缩到 600px 再高斯去噪，检测质量不变；warp 用原图灰度（识别模块自己会再 blur）。
+    let gray = img.to_luma8();
+    let small_raw = downscale_for_detection(&gray, DETECT_MAX_SIDE);
+    let small = image::imageops::blur(&small_raw, 1.0);
     let threshold = otsu_threshold(&small);
     let binary = binarize(&small, threshold);
 

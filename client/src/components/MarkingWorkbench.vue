@@ -5,6 +5,7 @@
  * 键盘流：数字键给分 / Enter 提交并下一份 / J K 翻页 / Esc 撤销
  */
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import ThemeToggle from "./ThemeToggle.vue";
 import {
   finalizeExam,
   markingNext,
@@ -181,6 +182,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
       <div class="actions">
         <button :class="{ active: tab === 'subjective' }" @click="tab = 'subjective'">主观题</button>
         <button :class="{ active: tab === 'review' }" @click="tab = 'review'">选择题复核</button>
+        <ThemeToggle />
         <button class="ghost" @click="emit('back')">返回</button>
       </div>
     </header>
@@ -249,25 +251,25 @@ header { display: flex; justify-content: space-between; align-items: flex-start;
 h2 { font-size: 20px; margin: 0; }
 h3 { font-size: 15px; margin: 0 0 10px; }
 .actions { display: flex; gap: 8px; }
-.actions .active { background: #2a6df4; }
+.actions .active { background: var(--blue); }
 .grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; margin-top: 16px; }
 .answer-pane, .score-pane { display: flex; flex-direction: column; gap: 10px; }
-.image-wrap { background: #0b0d11; border: 1px solid #2e3340; border-radius: 6px; min-height: 360px; display: grid; place-items: center; overflow: hidden; }
+.image-wrap { background: var(--bg-deep); border: 1px solid var(--line); border-radius: 6px; min-height: 360px; display: grid; place-items: center; overflow: hidden; }
 .image-wrap img { max-width: 100%; max-height: 62vh; object-fit: contain; }
 .big-score { font-size: 40px; font-weight: 700; }
 .score-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
-.score-grid button { padding: 10px 0; background: #1c1f27; border: 1px solid #2e3340; }
-.score-grid button.picked { background: #2a6df4; border-color: #2a6df4; }
-label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #9aa0aa; }
-textarea, select { background: #12141a; color: #e8eaed; border: 1px solid #2e3340; border-radius: 5px; padding: 6px 8px; font: inherit; }
+.score-grid button { padding: 10px 0; background: var(--card); border: 1px solid var(--line); }
+.score-grid button.picked { background: var(--blue); border-color: var(--blue); }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+textarea, select { background: var(--input); color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; font: inherit; }
 .submit-row { display: flex; gap: 8px; }
 .submit-row .primary { flex: 1; }
-.status { color: #d29922; }
+.status { color: var(--amber); }
 .hint { font-size: 12px; }
 .review-head { display: flex; gap: 16px; align-items: center; margin: 16px 0; }
 .review-card { margin-bottom: 10px; }
 .review-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 13px; }
 .choice-img { max-width: 100%; max-height: 240px; margin-top: 10px; }
-.ghost { background: transparent; border: 1px solid #2e3340; }
+.ghost { background: transparent; border: 1px solid var(--line); }
 @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
 </style>

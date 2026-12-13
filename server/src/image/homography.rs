@@ -115,37 +115,63 @@ pub fn solve_homography(src: &[Point; 4], dst: &[Point; 4]) -> Option<Homography
     })
 }
 
-/// 双线性采样单通道灰度值。
-fn sample_bilinear(gray: &image::GrayImage, x: f64, y: f64) -> u8 {
-    let (w, h) = gray.dimensions();
-    if x < 0.0 || y < 0.0 || x >= w as f64 - 1.0 || y >= h as f64 - 1.0 {
-        return 255; // 画布外填白，对应 opencv 的 BORDER_CONSTANT(255)
-    }
-    let x0 = x.floor() as u32;
-    let y0 = y.floor() as u32;
-    let fx = x - x0 as f64;
-    let fy = y - y0 as f64;
-    let p00 = gray.get_pixel(x0, y0)[0] as f64;
-    let p10 = gray.get_pixel(x0 + 1, y0)[0] as f64;
-    let p01 = gray.get_pixel(x0, y0 + 1)[0] as f64;
-    let p11 = gray.get_pixel(x0 + 1, y0 + 1)[0] as f64;
-    let top = p00 * (1.0 - fx) + p10 * fx;
-    let bottom = p01 * (1.0 - fx) + p11 * fx;
-    (top * (1.0 - fy) + bottom * fy).round().clamp(0.0, 255.0) as u8
-}
-
 /// 反向 warp：给定 src→dst 的单应，输出 dst 尺寸图像。
+///
+/// 性能（§8 <200ms）：8.7M 像素的内循环避免逐像素函数调用与 Point 构造，
+/// 直接用逆矩阵系数增量累加坐标，原始字节缓冲索引采样。
 pub fn warp_gray(
     src: &image::GrayImage,
     src_to_dst: &Homography,
     dst_w: u32,
     dst_h: u32,
 ) -> Option<image::GrayImage> {
-    let dst_to_src = src_to_dst.inverse()?;
+    let inv = src_to_dst.inverse()?;
+    let h = &inv.h;
+    let (sw, sh) = (src.width(), src.height());
+    let src_raw = src.as_raw();
     let mut out = image::GrayImage::new(dst_w, dst_h);
-    for (x, y, pixel) in out.enumerate_pixels_mut() {
-        let p = dst_to_src.transform(Point::new(x as f64, y as f64));
-        *pixel = image::Luma([sample_bilinear(src, p.x, p.y)]);
+    let out_raw: &mut [u8] = out.as_mut();
+
+    // f32 内循环：8.7M 像素下比 f64 少一半寄存器宽度，除法更快；精度足够（亚像素 1e-3）
+    let hf = [h[0] as f32, h[1] as f32, h[2] as f32, h[3] as f32,
+              h[4] as f32, h[5] as f32, h[6] as f32, h[7] as f32];
+    let swf = sw as f32;
+    let shf = sh as f32;
+    let sw_usize = sw as usize;
+    for y in 0..dst_h {
+        let yf = y as f32;
+        let base_num_x = hf[1] * yf + hf[2];
+        let base_num_y = hf[4] * yf + hf[5];
+        let base_w = hf[7] * yf + 1.0;
+        let row_base = (y * dst_w) as usize;
+        for x in 0..dst_w {
+            let denom = base_w + hf[6] * x as f32;
+            let idx = row_base + x as usize;
+            if denom.abs() < 1e-9 {
+                out_raw[idx] = 255;
+                continue;
+            }
+            let inv_d = 1.0 / denom; // 一次除法，乘两次
+            let sx = (base_num_x + hf[0] * x as f32) * inv_d;
+            let sy = (base_num_y + hf[3] * x as f32) * inv_d;
+            if sx < 0.0 || sy < 0.0 || sx >= swf - 1.0 || sy >= shf - 1.0 {
+                out_raw[idx] = 255;
+                continue;
+            }
+            let x0 = sx as u32;
+            let y0 = sy as u32;
+            let fx = sx - x0 as f32;
+            let fy = sy - y0 as f32;
+            let i00 = (y0 as usize) * sw_usize + x0 as usize;
+            let p00 = src_raw[i00] as f32;
+            let p10 = src_raw[i00 + 1] as f32;
+            let p01 = src_raw[i00 + sw_usize] as f32;
+            let p11 = src_raw[i00 + sw_usize + 1] as f32;
+            let top = p00 + (p10 - p00) * fx;
+            let bottom = p01 + (p11 - p01) * fx;
+            // +0.5 实现四舍五入，结果必在 0..255（双线性插值），无需 clamp
+            out_raw[idx] = (top + (bottom - top) * fy + 0.5) as u8;
+        }
     }
     Some(out)
 }

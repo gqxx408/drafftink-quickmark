@@ -3,6 +3,7 @@
  * 批量配准视图（技术文档 §4.2 / §4.2.4 四角人工校正兜底）
  */
 import { ref } from "vue";
+import ThemeToggle from "./ThemeToggle.vue";
 import { alignScans, type AlignSummary, type Corner, type Template } from "../api";
 
 const props = defineProps<{ templates: Template[] }>();
@@ -66,7 +67,10 @@ function nudge(index: number, axis: "x" | "y", delta: number) {
   <div class="align">
     <header>
       <h2>批量配准 · 自动切区块</h2>
-      <button class="ghost" @click="emit('back')">返回</button>
+      <div style="display:flex;gap:8px">
+        <ThemeToggle />
+        <button class="ghost" @click="emit('back')">返回</button>
+      </div>
     </header>
     <p class="muted">
       扫描图经预处理 → 四角定位 → 透视拉正 → 按模板相对坐标自动切块；配准失败可拖动四角一次校正，
@@ -137,11 +141,11 @@ header { display: flex; justify-content: space-between; align-items: center; }
 h2 { font-size: 20px; margin: 0; }
 h3 { font-size: 15px; }
 .form { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin: 16px 0; }
-label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #9aa0aa; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 .grow { flex: 1; min-width: 240px; }
 .check { flex-direction: row; align-items: center; gap: 6px; }
 select, textarea {
-  background: #12141a; color: #e8eaed; border: 1px solid #2e3340;
+  background: var(--input); color: var(--fg); border: 1px solid var(--line);
   border-radius: 5px; padding: 6px 8px; font: inherit;
 }
 .corner-editor { display: grid; gap: 6px; margin-bottom: 12px; }
@@ -151,10 +155,10 @@ select, textarea {
 .sheet { padding: 10px 12px; }
 .sheet-head { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
 .status { font-weight: 600; }
-.ok { color: #3fb950; }
-.warn { color: #d29922; }
-.bad { color: #ff6b6b; }
-.error { color: #ff6b6b; }
-.ghost { background: transparent; border: 1px solid #2e3340; }
+.ok { color: var(--green); }
+.warn { color: var(--amber); }
+.bad { color: var(--red); }
+.error { color: var(--red); }
+.ghost { background: transparent; border: 1px solid var(--line); }
 .primary { min-width: 140px; }
 </style>

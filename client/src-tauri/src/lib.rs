@@ -277,6 +277,38 @@ async fn list_packages(id: i64) -> Result<ApiEnvelope<Vec<serde_json::Value>>, S
     call_api(reqwest::Method::GET, &format!("/api/exams/{id}/packages"), None).await
 }
 
+// ── M5 双屏（§4.4：主屏阅卷、副屏统计）────────────────────────
+
+/// 显示/聚焦统计副窗口（若无则创建）
+#[tauri::command]
+async fn open_stats_window(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(win) = app.get_webview_window("stats") {
+        win.show().map_err(|e| e.to_string())?;
+        win.set_focus().map_err(|e| e.to_string())?;
+    } else {
+        let win = tauri::WebviewWindowBuilder::new(
+            &app,
+            "stats",
+            tauri::WebviewUrl::App("index.html?window=stats".into()),
+        )
+        .title("QuickMark 统计副屏")
+        .inner_size(900.0, 640.0)
+        .build()
+        .map_err(|e| e.to_string())?;
+        win.show().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// 主屏把统计快照推给副屏（Tauri event，前端零轮询）
+#[tauri::command]
+async fn push_stats(app: tauri::AppHandle, stats: serde_json::Value) -> Result<(), String> {
+    use tauri::Emitter;
+    app.emit_to("stats", "quickmark://stats-update", stats)
+        .map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -304,6 +336,8 @@ pub fn run() {
             exam_statistics,
             publish_package,
             list_packages,
+            open_stats_window,
+            push_stats,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

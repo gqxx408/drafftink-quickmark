@@ -10,6 +10,8 @@ import TemplateEditor from "./components/TemplateEditor.vue";
 import AlignView from "./components/AlignView.vue";
 import MarkingWorkbench from "./components/MarkingWorkbench.vue";
 import StatsPanel from "./components/StatsPanel.vue";
+import ThemeToggle from "./components/ThemeToggle.vue";
+import FeedbackPanel from "./components/FeedbackPanel.vue";
 import {
   createExam,
   listExams,
@@ -36,6 +38,7 @@ const exams = ref<Exam[]>([]);
 const showExams = ref(false);
 const markingExam = ref<Exam | null>(null);
 const statsExam = ref<Exam | null>(null);
+const showFeedback = ref(false);
 const newExamName = ref("");
 const newExamSubject = ref("数学");
 const newExamTemplate = ref<number | null>(null);
@@ -147,7 +150,11 @@ onMounted(load);
 
 <template>
   <main>
-    <template v-if="statsExam">
+    <template v-if="showFeedback">
+      <FeedbackPanel @back="showFeedback = false" />
+    </template>
+
+    <template v-else-if="statsExam">
       <StatsPanel
         :exam-id="statsExam.id"
         :exam-name="statsExam.name"
@@ -166,7 +173,10 @@ onMounted(load);
     <template v-else-if="showExams">
       <header>
         <h1>考试与阅卷</h1>
-        <button class="ghost" @click="showExams = false">返回模板</button>
+        <div class="actions">
+          <ThemeToggle />
+          <button class="ghost" @click="showExams = false">返回模板</button>
+        </div>
       </header>
       <section class="exam-new card">
         <h2>新建考试</h2>
@@ -225,6 +235,8 @@ onMounted(load);
           <button @click="showAlign = true">批量配准</button>
           <button @click="startNew">新建模板</button>
           <button :disabled="loading" @click="load">{{ loading ? "加载中…" : "刷新" }}</button>
+          <button @click="showFeedback = true">试用反馈</button>
+          <ThemeToggle />
         </div>
       </header>
 
@@ -268,12 +280,12 @@ h2 { font-size: 17px; margin: 0; }
 .actions, .row { display: flex; gap: 8px; align-items: center; }
 .list { display: grid; gap: 12px; margin-top: 20px; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
-.versions { margin-top: 12px; border-top: 1px solid #2e3340; padding-top: 8px; display: grid; gap: 4px; }
+.versions { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; display: grid; gap: 4px; }
 .version-row { display: flex; gap: 16px; font-size: 12px; }
-.error { color: #ff6b6b; }
-.ghost { background: transparent; border: 1px solid #2e3340; }
+.error { color: var(--red); }
+.ghost { background: transparent; border: 1px solid var(--line); }
 .exam-new { margin: 20px 0; }
 .exam-new h2 { margin-bottom: 12px; }
-.exam-new label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #9aa0aa; }
-.exam-new input, .exam-new select { background: #12141a; color: #e8eaed; border: 1px solid #2e3340; border-radius: 5px; padding: 6px 8px; font: inherit; }
+.exam-new label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.exam-new input, .exam-new select { background: var(--input); color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; font: inherit; }
 </style>

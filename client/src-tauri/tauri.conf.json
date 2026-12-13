@@ -12,11 +12,22 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "QuickMark 阅卷工作台",
         "width": 1100,
         "height": 720,
         "minWidth": 800,
         "minHeight": 560
+      },
+      {
+        "label": "stats",
+        "title": "QuickMark 统计副屏",
+        "url": "index.html?window=stats",
+        "width": 900,
+        "height": 640,
+        "minWidth": 640,
+        "minHeight": 480,
+        "visible": false
       }
     ],
     "security": {
