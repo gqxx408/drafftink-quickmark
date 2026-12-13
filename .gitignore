@@ -20,3 +20,6 @@ data/scans/*
 !data/templates/.gitkeep
 !data/scans/.gitkeep
 *.log
+
+# 用户放置的参考压缩包（UI/ 已含同款内容，zip 不入库）
+*.zip
