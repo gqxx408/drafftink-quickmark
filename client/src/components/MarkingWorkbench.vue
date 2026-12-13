@@ -1,11 +1,9 @@
 <script setup lang="ts">
 /**
- * 主观题阅卷工作台（技术文档 §4.4）
- * 双栏：左=作答切片大图，右=评分面板+批注
- * 键盘流：数字键给分 / Enter 提交并下一份 / J K 翻页 / Esc 撤销
+ * 无框阅卷工作台（参考 UI 重写）：键盘打分核心 + 双栏 + 存疑复核。
+ * 接真实后端：marking_next / submit_subjective / uncertain_queue / review_objective / finalize_exam。
  */
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import ThemeToggle from "./ThemeToggle.vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import {
   finalizeExam,
   markingNext,
@@ -18,27 +16,158 @@ import {
 } from "../api";
 
 const props = defineProps<{ examId: number; examName: string }>();
-const emit = defineEmits<{ back: [] }>();
+const emit = defineEmits<{
+  back: [];
+  progress: [marked: number, total: number];
+}>();
 
-const tab = ref<"subjective" | "review">("subjective");
+/* ---------------- 状态 ---------------- */
 const slice = ref<MarkingSlice | null>(null);
-const score = ref(0);
-const comment = ref("");
+const view = ref<"marking" | "review">("marking");
 const busy = ref(false);
 const status = ref("");
-const done = ref(0);
-const uncertain = ref<UncertainItem[]>([]);
-const reviewChoice = ref<Record<string, string>>({});
+const uncertainty = ref<UncertainItem[]>([]);
+const reviewChoice = reactive<Record<string, string>>({});
+const helpOpen = ref(false);
+const celebrate = ref(false);
+const clock = ref("");
+
+// 键盘打分状态
+const score = ref<number | null>(null);
+const digitBuf = ref("");
+const comment = ref("");
+const points = reactive([
+  { text: "要点正确", on: false },
+  { text: "步骤完整", on: false },
+  { text: "计算无误", on: false },
+  { text: "作答规范", on: false },
+]);
+const pulsing = ref(false);
+const invalidFlash = ref(false);
+const toast = ref<{ text: string; type: string } | null>(null);
+const submittedCount = ref(0);
+
+let bufTimer: ReturnType<typeof setTimeout> | null = null;
+let pulseTimer: ReturnType<typeof setTimeout> | null = null;
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let tickTimer: ReturnType<typeof setInterval> | null = null;
+
+const fullScore = computed(() => slice.value?.full_score ?? 0);
+const presets = computed(() => {
+  const f = fullScore.value;
+  if (f <= 0) return [];
+  return [0, f * 0.25, f * 0.5, f * 0.75, f].map((v) => Number(v.toFixed(1)));
+});
+const quickComments = ["步骤完整", "注意单位", "计算有误", "补上答句", "思路清晰"];
+const ringDash = 2 * Math.PI * 16;
+const ringOffset = computed(() => {
+  const s = slice.value;
+  if (!s || s.total_count === 0) return ringDash;
+  return ringDash * (1 - s.marked_count / s.total_count);
+});
+
+const helpRows = [
+  { keys: ["0", "~", "9"], d: "直接打分（连按 1、2 = 12 分）" },
+  { keys: ["Enter"], d: "提交并跳下一份" },
+  { keys: ["J"], d: "跳过 / 下一份" },
+  { keys: ["K"], d: "上一份" },
+  { keys: ["Backspace"], d: "清空当前输入" },
+  { keys: ["+", "-"], d: "±0.5 微调" },
+  { keys: ["Space"], d: "直接给满分" },
+  { keys: ["Esc"], d: "撤销输入 / 回退" },
+  { keys: ["Shift", "1~4"], d: "切换得分点（自动分值）" },
+  { keys: ["?"], d: "打开本速查表" },
+];
+
+/* ---------------- 工具 ---------------- */
+const fmt = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
+const clamp = (v: number) => Math.min(fullScore.value, Math.max(0, v));
+
+function showToast(text: string, type = "") {
+  toast.value = { text, type };
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (toast.value = null), 1900);
+}
+function pulse() {
+  pulsing.value = false;
+  if (pulseTimer) clearTimeout(pulseTimer);
+  requestAnimationFrame(() => {
+    pulsing.value = true;
+    pulseTimer = setTimeout(() => (pulsing.value = false), 190);
+  });
+}
+function flashInvalid() {
+  invalidFlash.value = false;
+  requestAnimationFrame(() => {
+    invalidFlash.value = true;
+    setTimeout(() => (invalidFlash.value = false), 320);
+  });
+}
+
+/* ---------------- 键盘打分核心（移植参考 UI） ---------------- */
+function canExtend(buf: string) {
+  for (let d = 0; d <= 9; d++) if (Number(buf + d) <= fullScore.value) return true;
+  return false;
+}
+function appendDigit(d: string) {
+  if (bufTimer) clearTimeout(bufTimer);
+  const candidate = digitBuf.value + d;
+  digitBuf.value = Number(candidate) > fullScore.value ? d : candidate;
+  setScore(Number(digitBuf.value), true);
+  bufTimer = setTimeout(() => (digitBuf.value = ""), canExtend(digitBuf.value) ? 950 : 650);
+}
+function setScore(v: number, fromDigit = false) {
+  score.value = clamp(v);
+  if (!fromDigit) {
+    if (bufTimer) clearTimeout(bufTimer);
+    digitBuf.value = "";
+  }
+  pulse();
+}
+function nudge(delta: number) {
+  if (bufTimer) clearTimeout(bufTimer);
+  digitBuf.value = "";
+  setScore(clamp((score.value === null ? 0 : score.value) + delta));
+}
+function clearInput() {
+  if (bufTimer) clearTimeout(bufTimer);
+  digitBuf.value = "";
+  score.value = null;
+  points.forEach((p) => (p.on = false));
+  pulse();
+}
+function togglePoint(i: number) {
+  points[i].on = !points[i].on;
+  const onCount = points.filter((p) => p.on).length;
+  if (bufTimer) clearTimeout(bufTimer);
+  digitBuf.value = "";
+  const perPoint = fullScore.value / points.length;
+  setScore(clamp(Number((onCount * perPoint).toFixed(1))));
+}
+function addComment(c: string) {
+  comment.value = comment.value ? (comment.value.includes(c) ? comment.value : comment.value + "；" + c) : c;
+}
+
+/* ---------------- 试卷流转（真实 API） ---------------- */
+function fillFromSlice(s: MarkingSlice) {
+  score.value = s.existing_score ?? null;
+  comment.value = s.existing_comment ?? "";
+  points.forEach((p) => (p.on = false));
+  digitBuf.value = "";
+}
 
 async function loadNext() {
   busy.value = true;
   status.value = "";
   try {
-    slice.value = await markingNext(props.examId);
-    if (slice.value) {
-      score.value = slice.value.existing_score ?? 0;
-      comment.value = slice.value.existing_comment ?? "";
+    const s = await markingNext(props.examId);
+    if (s) {
+      slice.value = s;
+      fillFromSlice(s);
+      emit("progress", s.marked_count, s.total_count);
     } else {
+      slice.value = null;
+      celebrate.value = true;
       status.value = "主观题已全部批完。";
     }
   } catch (e) {
@@ -48,10 +177,16 @@ async function loadNext() {
   }
 }
 
-async function submit() {
+async function commit() {
   if (!slice.value) return;
-  if (score.value < 0 || score.value > slice.value.full_score) {
-    status.value = `分数需在 0 ~ ${slice.value.full_score} 之间`;
+  if (score.value === null) {
+    flashInvalid();
+    showToast("先按数字键打分，再按 Enter 提交", "warn");
+    return;
+  }
+  if (score.value > fullScore.value) {
+    flashInvalid();
+    showToast(`分数不能超过满分 ${fullScore.value}`, "err");
     return;
   }
   busy.value = true;
@@ -64,212 +199,414 @@ async function submit() {
         comment: comment.value || undefined,
       },
     ]);
-    done.value += 1;
+    submittedCount.value += 1;
+    showToast(`已提交 ${fmt(score.value)} 分`);
+    comment.value = "";
     await loadNext();
   } catch (e) {
-    status.value = String(e);
+    showToast(String(e), "err");
   } finally {
     busy.value = false;
   }
 }
 
 function undo() {
-  if (!slice.value) return;
-  score.value = slice.value.existing_score ?? 0;
-  comment.value = slice.value.existing_comment ?? "";
-  status.value = "已撤销本次输入（未提交）";
-}
-
-function pickScore(n: number) {
-  score.value = n;
-}
-
-async function loadUncertain() {
-  busy.value = true;
-  try {
-    uncertain.value = await uncertainQueue(props.examId);
-  } catch (e) {
-    status.value = String(e);
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function confirmOne(item: UncertainItem) {
-  const key = `${item.sheet_id}-${item.question_no}`;
-  const answer = reviewChoice.value[key] ?? item.detected ?? "";
-  if (!answer) {
-    status.value = "请选择要确认的选项";
+  if (digitBuf.value || score.value !== null) {
+    clearInput();
+    showToast("已清空当前输入");
     return;
   }
-  busy.value = true;
-  try {
-    await reviewObjective([{ sheet_id: item.sheet_id, question_no: item.question_no, answer }]);
-    await loadUncertain();
-  } catch (e) {
-    status.value = String(e);
-  } finally {
-    busy.value = false;
+  if (slice.value?.existing_score !== null && slice.value?.existing_score !== undefined) {
+    fillFromSlice(slice.value);
+    showToast("已还原为上次提交");
+    return;
   }
+  showToast("没有可撤销的记录", "warn");
 }
 
-async function runRecognize() {
-  busy.value = true;
-  try {
-    const r = await recognizeExam(props.examId);
-    status.value = `识别 ${r.recognized} 题，存疑 ${r.uncertain} 题`;
-    await loadUncertain();
-  } catch (e) {
-    status.value = String(e);
-  } finally {
-    busy.value = false;
-  }
+function next() {
+  void loadNext(); // 跳过当前（不提交），取下一份未阅
+}
+function prev() {
+  showToast("服务端按未阅顺序供卷，当前份即待阅首份", "warn");
 }
 
 async function finalize() {
   busy.value = true;
   try {
     await finalizeExam(props.examId);
-    status.value = "总分已汇总";
+    showToast("总分已汇总");
+  } catch (e) {
+    showToast(String(e), "err");
+  } finally {
+    busy.value = false;
+  }
+}
+
+/* ---------------- 存疑复核 ---------------- */
+function switchToReview() {
+  view.value = "review";
+  void loadUncertain();
+}
+async function loadUncertain() {
+  busy.value = true;
+  try {
+    uncertainty.value = await uncertainQueue(props.examId);
   } catch (e) {
     status.value = String(e);
   } finally {
     busy.value = false;
   }
 }
-
-function onKey(e: KeyboardEvent) {
-  if (tab.value !== "subjective" || !slice.value) return;
-  const target = e.target as HTMLElement;
-  if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;
-  if (/^[0-9]$/.test(e.key)) {
-    pickScore(Number(e.key));
-    e.preventDefault();
-  } else if (e.key === "Enter") {
-    void submit();
-    e.preventDefault();
-  } else if (e.key === "Escape") {
-    undo();
-    e.preventDefault();
-  } else if (e.key.toLowerCase() === "j") {
-    // J/K 翻页：预取下一份（与提交后行为一致，不写库）
-    void loadNext();
-    e.preventDefault();
-  } else if (e.key.toLowerCase() === "k") {
-    void loadNext();
-    e.preventDefault();
+async function runRecognize() {
+  busy.value = true;
+  try {
+    const r = await recognizeExam(props.examId);
+    showToast(`识别 ${r.recognized} 题，存疑 ${r.uncertain} 题`);
+    await loadUncertain();
+  } catch (e) {
+    showToast(String(e), "err");
+  } finally {
+    busy.value = false;
+  }
+}
+async function confirmOne(u: UncertainItem) {
+  const key = `${u.sheet_id}-${u.question_no}`;
+  const answer = reviewChoice[key] ?? u.detected ?? "";
+  if (!answer) {
+    showToast("请选择答案", "warn");
+    return;
+  }
+  busy.value = true;
+  try {
+    await reviewObjective([{ sheet_id: u.sheet_id, question_no: u.question_no, answer }]);
+    await loadUncertain();
+  } catch (e) {
+    showToast(String(e), "err");
+  } finally {
+    busy.value = false;
+  }
+}
+async function confirmPage() {
+  const items = uncertainty.value
+    .map((u) => ({
+      sheet_id: u.sheet_id,
+      question_no: u.question_no,
+      answer: reviewChoice[`${u.sheet_id}-${u.question_no}`] ?? u.detected ?? "",
+    }))
+    .filter((x) => x.answer);
+  if (!items.length) {
+    showToast("请先为存疑项选择答案", "warn");
+    return;
+  }
+  busy.value = true;
+  try {
+    await reviewObjective(items);
+    showToast(`已确认 ${items.length} 项`);
+    await loadUncertain();
+  } catch (e) {
+    showToast(String(e), "err");
+  } finally {
+    busy.value = false;
   }
 }
 
-watch(tab, (t) => {
-  if (t === "subjective" && !slice.value) void loadNext();
-  if (t === "review") void loadUncertain();
-});
+/* ---------------- 全局键盘 ---------------- */
+function onKey(e: KeyboardEvent) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key;
+  if (helpOpen.value) {
+    if (k === "Escape" || k === "?") {
+      helpOpen.value = false;
+      e.preventDefault();
+    }
+    return;
+  }
+  if (k === "?" || (k === "/" && e.shiftKey)) {
+    helpOpen.value = true;
+    e.preventDefault();
+    return;
+  }
+  if (celebrate.value) {
+    if (k === "Escape") celebrate.value = false;
+    return;
+  }
+  if (view.value !== "marking" || !slice.value) return;
+  const t = e.target as HTMLElement;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) {
+    if (k === "Escape") t.blur();
+    return;
+  }
+  if (/^[0-9]$/.test(k)) appendDigit(k);
+  else if (k === "Enter") void commit();
+  else if (k === "Backspace") clearInput();
+  else if (k === "Escape") undo();
+  else if (k === "j" || k === "J" || k === "ArrowRight") next();
+  else if (k === "k" || k === "K" || k === "ArrowLeft") prev();
+  else if (k === "+" || k === "=") nudge(0.5);
+  else if (k === "-" || k === "_") nudge(-0.5);
+  else if (k === " " || e.code === "Space") setScore(fullScore.value);
+  else if (e.shiftKey && /^Digit[1-4]$/.test(e.code)) togglePoint(Number(e.code.slice(5)) - 1);
+  else return;
+  e.preventDefault();
+}
+
 onMounted(() => {
   void loadNext();
   window.addEventListener("keydown", onKey);
+  const tick = () => (clock.value = new Date().toLocaleTimeString("zh-CN", { hour12: false }));
+  tick();
+  tickTimer = setInterval(tick, 1000);
 });
-onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKey);
+  if (bufTimer) clearTimeout(bufTimer);
+  if (pulseTimer) clearTimeout(pulseTimer);
+  if (toastTimer) clearTimeout(toastTimer);
+  if (tickTimer) clearInterval(tickTimer);
+});
+
+defineExpose({ toggleHelp: () => (helpOpen.value = !helpOpen.value) });
 </script>
 
 <template>
-  <div class="workbench">
-    <header>
-      <div>
-        <h2>{{ props.examName }} · 阅卷</h2>
-        <p class="muted mono">exam #{{ props.examId }}</p>
-      </div>
-      <div class="actions">
-        <button :class="{ active: tab === 'subjective' }" @click="tab = 'subjective'">主观题</button>
-        <button :class="{ active: tab === 'review' }" @click="tab = 'review'">选择题复核</button>
-        <ThemeToggle />
-        <button class="ghost" @click="emit('back')">返回</button>
-      </div>
-    </header>
-
-    <p v-if="status" class="status">{{ status }}</p>
-
-    <!-- 主观题双栏 -->
-    <template v-if="tab === 'subjective'">
-      <div v-if="slice" class="grid">
-        <section class="answer-pane">
-          <h3>作答切片 · 第 {{ slice.question_no }} 题</h3>
-          <div class="image-wrap"><img :src="slice.image_path" alt="作答切片" /></div>
-          <p class="muted">sheet #{{ slice.sheet_id }} · 满分 {{ slice.full_score }}</p>
-        </section>
-
-        <aside class="score-pane">
-          <h3>评分</h3>
-          <div class="big-score mono">{{ score }} <span class="muted">/ {{ slice.full_score }}</span></div>
-          <div class="score-grid">
-            <button
-              v-for="n in Math.floor(slice.full_score) + 1"
-              :key="n"
-              :class="{ picked: score === n - 1 }"
-              @click="pickScore(n - 1)"
-            >{{ n - 1 }}</button>
+  <div class="marking-root" :class="{ 'is-done': !!celebrate }">
+    <!-- 阅卷工作台：双栏 -->
+    <main v-if="view === 'marking'" class="main dual">
+      <section class="paper-pane">
+        <div class="pane-head">
+          <div class="student-line">
+            <span class="student-name">{{ slice?.student_name ?? '未绑定学生' }}</span>
+            <span class="student-meta">{{ slice?.student_no ?? '—' }} · {{ slice?.class_id ?? '—' }}</span>
           </div>
-          <label>批注
-            <textarea v-model="comment" rows="4" placeholder="可选批注" />
-          </label>
-          <div class="submit-row">
-            <button class="primary" :disabled="busy" @click="submit">提交并下一份 (Enter)</button>
-            <button class="ghost" @click="undo">撤销 (Esc)</button>
+          <div class="counter">
+            第 <b>{{ (slice?.marked_count ?? 0) + 1 }}</b> / {{ slice?.total_count ?? 0 }} 份
+            <span class="prefetch">◈ 下一张已预取</span>
           </div>
-          <p class="muted hint">数字键给分 · Enter 提交 · J/K 翻页 · Esc 撤销</p>
-          <p class="muted">本次会话已批 {{ done }} 份</p>
-          <button class="ghost" :disabled="busy" @click="finalize">汇总总分</button>
-        </aside>
-      </div>
-      <p v-else class="muted">{{ status || "正在取下一份…" }}</p>
-    </template>
-
-    <!-- 选择题存疑复核 -->
-    <template v-else>
-      <div class="review-head">
-        <button :disabled="busy" @click="runRecognize">运行选择题识别</button>
-        <p class="muted">仅展示存疑项；单填自动判分，多填/空填/两框接近进此队列（§4.3）。</p>
-      </div>
-      <p v-if="!uncertain.length" class="muted">暂无存疑项。</p>
-      <div v-for="u in uncertain" :key="`${u.sheet_id}-${u.question_no}`" class="card review-card">
-        <div class="review-row">
-          <span>sheet #{{ u.sheet_id }} · 第 {{ u.question_no }} 题 · 识别 {{ u.detected ?? "空" }}</span>
-          <select v-model="reviewChoice[`${u.sheet_id}-${u.question_no}`]">
-            <option value="">选择正确答案</option>
-            <option v-for="o in ['A','B','C','D','E','F','G','H']" :key="o" :value="o">{{ o }}</option>
-          </select>
-          <button :disabled="busy" @click="confirmOne(u)">确认</button>
         </div>
-        <img v-if="u.image_path" :src="u.image_path" alt="选择题区块" class="choice-img" />
+
+        <div class="paper-scroll">
+          <div v-if="slice" class="paper" :key="slice.sheet_id + '-' + slice.question_no">
+            <div class="paper-tag">第 {{ slice.question_no }} 题 · 主观题作答区（自动切出）</div>
+            <div class="paper-title">sheet #{{ slice.sheet_id }} · 作答切片</div>
+            <img v-if="slice.image_path" :src="slice.image_path" alt="作答切片" class="answer-image" />
+            <div v-else class="answer-lines">
+              <p class="hand">（该答题卡未切出主观题区块图）</p>
+            </div>
+            <div class="paper-footer">
+              <span>sheet #{{ slice.sheet_id }}</span>
+              <span>配准 ok · 透视校正</span>
+            </div>
+          </div>
+          <div v-else class="paper paper-empty">
+            <p>没有待阅的主观题切片。</p>
+          </div>
+          <div class="paper-hint">此区域由模板自动对齐切出，无需人工划分区块</div>
+        </div>
+      </section>
+
+      <aside class="score-pane">
+        <div class="score-head">
+          <div>
+            <div class="score-label">键盘打分</div>
+            <div class="score-sub">直接按数字键，回车提交并跳下一份</div>
+          </div>
+          <span class="kbd-cluster"><kbd>0</kbd>–<kbd>9</kbd></span>
+        </div>
+
+        <div class="score-display" :class="{ pulse: pulsing, invalid: invalidFlash, full: score === fullScore }">
+          <div class="score-num">
+            <template v-if="score !== null">{{ fmt(score) }}</template>
+            <span v-else class="score-empty">—</span>
+          </div>
+          <div class="score-den">/ {{ fullScore }}</div>
+          <div v-if="digitBuf" class="score-buf">输入中 {{ digitBuf }}<span class="caret">▍</span></div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">得分点 <span class="hint-inline">Shift + 1~4 切换</span></div>
+          <div class="points">
+            <button v-for="(p, i) in points" :key="i" class="point" :class="{ on: p.on }" @click="togglePoint(i)">
+              <span class="point-box"><svg v-if="p.on"><use href="#i-check"></use></svg></span>
+              <span class="point-text">{{ p.text }}</span>
+              <span class="point-score">+{{ fmt(fullScore / points.length) }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">常用分档 <span class="hint-inline">可点，也可键盘输入</span></div>
+          <div class="preset-row">
+            <button v-for="v in presets" :key="v" class="preset" :class="{ active: score === v }" @click="setScore(v)">{{ fmt(v) }}</button>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">批注 <span class="hint-inline">Tab 聚焦输入框</span></div>
+          <div class="quick-comments">
+            <button v-for="c in quickComments" :key="c" @click="addComment(c)">{{ c }}</button>
+          </div>
+          <input v-model="comment" class="comment-input" placeholder="可选：补充批注…" @keydown.stop />
+        </div>
+
+        <div class="submit-area">
+          <button class="btn-primary" :disabled="busy" @click="commit">
+            <svg><use href="#i-check"></use></svg>
+            提交并下一份 <kbd>Enter</kbd>
+          </button>
+          <div class="submit-row">
+            <button class="btn-ghost" @click="undo">撤销 <kbd>Esc</kbd></button>
+            <button class="btn-ghost" @click="prev">上一份 <kbd>K</kbd></button>
+            <button class="btn-ghost" @click="next">跳过 <kbd>J</kbd></button>
+          </div>
+          <button class="btn-ghost" style="width:100%;margin-top:8px" :disabled="busy" @click="finalize">汇总总分</button>
+          <div class="view-tabs">
+            <button :class="{ active: view === 'marking' }" @click="view = 'marking'">阅卷</button>
+            <button @click="switchToReview">存疑复核</button>
+            <button :disabled="busy" @click="runRecognize">重新识别</button>
+          </div>
+          <div v-if="toast" class="toast" :class="toast.type">{{ toast.text }}</div>
+          <p v-if="status" class="status" style="font-size:12px">{{ status }}</p>
+        </div>
+      </aside>
+    </main>
+
+    <!-- 存疑复核：单栏 -->
+    <main v-else class="main single">
+      <div class="view-card">
+        <div class="view-head">
+          <h2>存疑复核队列</h2>
+          <span>仅复核识别置信度不足的填涂，不做全量复核</span>
+        </div>
+        <div class="review-list">
+          <div v-for="(u, i) in uncertainty" :key="`${u.sheet_id}-${u.question_no}`" class="review-row" :class="{ focused: i === 0 }">
+            <span class="r-no">{{ i + 1 }}</span>
+            <span class="r-name">#{{ u.sheet_id }}</span>
+            <span class="r-q">第 {{ u.question_no }} 题</span>
+            <span class="r-detected">识别 <b>{{ u.detected ?? '空' }}</b></span>
+            <span class="r-opts">
+              <button v-for="o in ['A','B','C','D']" :key="o" :class="{ sel: reviewChoice[`${u.sheet_id}-${u.question_no}`] === o }"
+                      @click="reviewChoice[`${u.sheet_id}-${u.question_no}`] = o">{{ o }}</button>
+            </span>
+            <button class="btn-ghost" style="flex:none" :disabled="busy" @click="confirmOne(u)">确认</button>
+          </div>
+          <p v-if="!uncertainty.length" class="muted">暂无存疑项。可点击「重新识别」生成。</p>
+        </div>
+        <div class="view-foot">
+          <button class="btn-ghost" style="flex:none" :disabled="busy" @click="confirmPage">批量确认本页</button>
+          复核结果直接进入成绩汇总。
+          <button class="btn-ghost" style="flex:none" @click="view = 'marking'">返回阅卷</button>
+        </div>
       </div>
-    </template>
+    </main>
+
+    <!-- 帮助浮层 -->
+    <div v-if="helpOpen" class="overlay" @click.self="helpOpen = false">
+      <div class="help-card">
+        <div class="help-head"><h2>键盘速查</h2><button class="icon-btn" @click="helpOpen = false"><svg><use href="#i-close"></use></svg></button></div>
+        <div class="help-grid">
+          <div v-for="h in helpRows" :key="h.keys.join()" class="help-row">
+            <span class="help-keys"><kbd v-for="x in h.keys" :key="x">{{ x }}</kbd></span>
+            <span>{{ h.d }}</span>
+          </div>
+        </div>
+        <div class="help-foot">手不离键盘，阅卷全程不需要鼠标。输入框聚焦时不劫持按键。</div>
+      </div>
+    </div>
+
+    <!-- 完成庆祝 -->
+    <div v-if="celebrate" class="celebrate" @click.self="celebrate = false">
+      <div class="celebrate-card">
+        <div class="celebrate-icon"><svg><use href="#i-check"></use></svg></div>
+        <h2>本场主观题批完</h2>
+        <p>共提交 {{ submittedCount }} 份 · 可到统计面板汇总总分并发布</p>
+        <button class="btn-primary" @click="celebrate = false; emit('back')">去统计与发布</button>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
-header { display: flex; justify-content: space-between; align-items: flex-start; }
-h2 { font-size: 20px; margin: 0; }
-h3 { font-size: 15px; margin: 0 0 10px; }
-.actions { display: flex; gap: 8px; }
-.actions .active { background: var(--blue); }
-.grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; margin-top: 16px; }
-.answer-pane, .score-pane { display: flex; flex-direction: column; gap: 10px; }
-.image-wrap { background: var(--bg-deep); border: 1px solid var(--line); border-radius: 6px; min-height: 360px; display: grid; place-items: center; overflow: hidden; }
-.image-wrap img { max-width: 100%; max-height: 62vh; object-fit: contain; }
-.big-score { font-size: 40px; font-weight: 700; }
-.score-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
-.score-grid button { padding: 10px 0; background: var(--card); border: 1px solid var(--line); }
-.score-grid button.picked { background: var(--blue); border-color: var(--blue); }
-label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-textarea, select { background: var(--input); color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; font: inherit; }
-.submit-row { display: flex; gap: 8px; }
-.submit-row .primary { flex: 1; }
-.status { color: var(--amber); }
-.hint { font-size: 12px; }
-.review-head { display: flex; gap: 16px; align-items: center; margin: 16px 0; }
-.review-card { margin-bottom: 10px; }
-.review-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 13px; }
-.choice-img { max-width: 100%; max-height: 240px; margin-top: 10px; }
-.ghost { background: transparent; border: 1px solid var(--line); }
-@media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
+.marking-root { display: contents; }
+.main.dual { grid-template-columns: 1fr 372px; }
+
+/* 左：答题卡纸 */
+.paper-pane { display: flex; flex-direction: column; min-width: 0; background: var(--pane); }
+.pane-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; border-bottom: 1px solid var(--line-soft); }
+.student-line { display: flex; align-items: baseline; gap: 12px; }
+.student-name { font-size: 19px; font-weight: 650; letter-spacing: .5px; }
+.student-meta { color: var(--text-3); font: 12px var(--mono); }
+.counter { color: var(--text-2); font-size: 12.5px; }
+.counter b { color: var(--accent); font: 600 15px var(--mono); }
+.prefetch { margin-left: 12px; color: var(--text-3); font-size: 11px; }
+.paper-scroll { flex: 1; overflow: auto; padding: 24px; display: flex; flex-direction: column; align-items: center; }
+.paper { width: min(100%, 660px); min-height: 430px; padding: 26px 30px 18px; background: var(--paper); color: var(--paper-ink); border-radius: 4px; box-shadow: var(--shadow); animation: paperIn .22s ease; }
+.paper-empty { display: grid; place-items: center; color: var(--paper-ink); }
+.paper-tag { display: inline-block; padding: 3px 9px; border-radius: 4px; background: #e9f7f1; color: #0b7a58; font: 600 11px var(--sans); }
+.paper-title { margin: 12px 0 18px; font-size: 15px; font-weight: 600; color: #33465a; }
+.answer-image { display: block; max-width: 100%; max-height: 56vh; margin: 0 auto; object-fit: contain; }
+.answer-lines { padding: 6px 0 4px; background: repeating-linear-gradient(to bottom, transparent 0, transparent 37px, var(--paper-line) 37px, var(--paper-line) 38px); }
+.hand { height: 38px; margin: 0; line-height: 38px; font-family: "Kaiti SC", "STKaiti", "KaiTi", cursive; font-size: 20px; color: #27405c; white-space: nowrap; overflow: hidden; }
+.paper-footer { display: flex; justify-content: space-between; margin-top: 18px; padding-top: 10px; border-top: 1px dashed #cbd3db; color: #8c9aa8; font: 10px var(--mono); }
+.paper-hint { margin-top: 14px; color: var(--text-3); font-size: 11.5px; }
+@keyframes paperIn { from { opacity: .4; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* 右：评分面板 */
+.score-pane { display: flex; flex-direction: column; padding: 18px 20px; overflow: auto; border-left: 1px solid var(--line); background: var(--bg-2); }
+.score-head { display: flex; justify-content: space-between; align-items: flex-start; }
+.score-label { font-size: 15px; font-weight: 650; }
+.score-sub { color: var(--text-3); font-size: 11.5px; margin-top: 2px; }
+.kbd-cluster { color: var(--text-3); font-size: 11px; }
+.score-display { position: relative; display: flex; align-items: baseline; justify-content: center; gap: 8px; margin: 16px 0 18px; padding: 16px 0 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-3); transition: border-color .2s, box-shadow .2s; }
+.score-display.pulse { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.score-display.full { border-color: var(--accent); background: var(--accent-soft); }
+.score-display.invalid { animation: shake .3s; border-color: var(--danger); }
+@keyframes shake { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
+.score-num { font: 700 62px/1 var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -2px; }
+.score-empty { color: var(--text-3); font-weight: 400; }
+.score-den { color: var(--text-3); font: 500 18px var(--mono); }
+.score-buf { position: absolute; bottom: 6px; right: 12px; color: var(--accent); font: 11px var(--mono); }
+.caret { animation: blink .8s step-end infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.section { margin-bottom: 16px; }
+.points { display: grid; gap: 5px; }
+.point { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 10px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--bg-3); color: var(--text-2); font-size: 12.5px; text-align: left; transition: .15s; }
+.point:hover { border-color: var(--accent); }
+.point.on { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.point-box { width: 16px; height: 16px; border: 1.5px solid var(--text-3); border-radius: 4px; display: grid; place-items: center; flex: none; }
+.point.on .point-box { background: var(--accent); border-color: var(--accent); color: #06231c; }
+.point-box svg { width: 12px; height: 12px; }
+.point-text { flex: 1; }
+.point-score { font: 600 11px var(--mono); color: var(--text-3); }
+.point.on .point-score { color: var(--accent); }
+.preset-row { display: flex; gap: 6px; }
+.preset { flex: 1; padding: 7px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-3); color: var(--text-2); font: 600 13px var(--mono); transition: .15s; }
+.preset:hover { border-color: var(--accent); color: var(--accent); }
+.preset.active { background: var(--accent); border-color: var(--accent); color: #06231c; }
+.quick-comments { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 7px; }
+.quick-comments button { padding: 4px 9px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--text-3); font-size: 11.5px; }
+.quick-comments button:hover { color: var(--accent); border-color: var(--accent); }
+.comment-input { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-3); color: var(--text); font-size: 13px; outline: none; }
+.comment-input:focus { border-color: var(--accent); }
+.submit-area { margin-top: auto; padding-top: 8px; }
+.submit-row { display: flex; gap: 6px; margin-top: 8px; }
+.toast { margin-top: 8px; padding: 7px 11px; border-radius: 8px; font-size: 12px; background: var(--accent-soft); color: var(--accent); }
+.toast.warn { background: rgba(255,169,77,.12); color: var(--warn); }
+.toast.err { background: rgba(255,107,107,.12); color: var(--danger); }
+.view-tabs { display: flex; gap: 6px; margin-top: 12px; }
+.view-tabs button { flex: 1; padding: 7px 4px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text-2); font-size: 11.5px; }
+.view-tabs button.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+/* 存疑复核 */
+.review-list { display: grid; gap: 6px; }
+.review-row { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border: 1px solid var(--line-soft); border-radius: 9px; background: var(--bg-3); font-size: 12.5px; }
+.review-row.focused { border-color: var(--warn); }
+.r-no { font: 600 12px var(--mono); color: var(--text-3); width: 28px; }
+.r-name { font-weight: 600; width: 60px; }
+.r-q { color: var(--text-2); width: 80px; }
+.r-detected { color: var(--text-3); flex: 1; }
+.r-detected b { color: var(--warn); font: 600 13px var(--mono); }
+.r-opts { display: flex; gap: 4px; }
+.r-opts button { width: 28px; height: 26px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--text-2); font: 600 12px var(--mono); }
+.r-opts button.sel { background: var(--accent); border-color: var(--accent); color: #06231c; }
 </style>

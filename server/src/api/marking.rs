@@ -78,6 +78,13 @@ pub struct MarkingSlice {
     /// 已给的分（若有），供撤销时参考
     pub existing_score: Option<f64>,
     pub existing_comment: Option<String>,
+    /// 纸张页眉展示（参考工作台）
+    pub student_no: Option<String>,
+    pub student_name: Option<String>,
+    pub class_id: Option<String>,
+    /// 本场主观题进度：已给分题数 / 应给分题数
+    pub marked_count: i64,
+    pub total_count: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -484,6 +491,40 @@ pub async fn marking_next(
     .fetch_optional(&pool)
     .await?;
 
+    // 学生信息（纸张页眉）与主观题总进度（进度环）
+    let student: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        r#"
+        SELECT st.student_no, st.name, st.class_id
+        FROM answer_sheets a LEFT JOIN students st ON st.id = a.student_id
+        WHERE a.id = $1
+        "#,
+    )
+    .bind(sheet_id)
+    .fetch_optional(&pool)
+    .await?;
+    let (student_no, student_name, class_id) = student.unwrap_or((None, None, None));
+
+    let marked_count: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*) FROM subjective_scores ss
+        JOIN answer_sheets a ON a.id = ss.sheet_id
+        WHERE a.exam_id = $1
+        "#,
+    )
+    .bind(exam_id)
+    .fetch_one(&pool)
+    .await?;
+    let total_count: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*) FROM sheet_blocks sb
+        JOIN answer_sheets a ON a.id = sb.sheet_id
+        WHERE a.exam_id = $1 AND sb.block_type = 'subjective'
+        "#,
+    )
+    .bind(exam_id)
+    .fetch_one(&pool)
+    .await?;
+
     Ok(Json(ApiResponse::ok(Some(MarkingSlice {
         sheet_id,
         question_no: qno,
@@ -491,6 +532,11 @@ pub async fn marking_next(
         image_path,
         existing_score: existing.as_ref().and_then(|e| e.0),
         existing_comment: existing.as_ref().and_then(|e| e.1.clone()),
+        student_no,
+        student_name,
+        class_id,
+        marked_count,
+        total_count,
     }))))
 }
 

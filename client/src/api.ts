@@ -120,6 +120,11 @@ export interface MarkingSlice {
   image_path: string;
   existing_score: number | null;
   existing_comment: string | null;
+  student_no: string | null;
+  student_name: string | null;
+  class_id: string | null;
+  marked_count: number;
+  total_count: number;
 }
 
 export function listExams(): Promise<Exam[]> {

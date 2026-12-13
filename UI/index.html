@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>快阅 · 无框阅卷工作台</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- SVG 图标精灵 -->
+  <svg style="display:none" aria-hidden="true">
+    <symbol id="i-mark" viewBox="0 0 24 24"><path d="M4 4h16v16H4z" fill="none" stroke="currentColor" stroke-width="1.7" rx="2"/><path d="M8 9h8M8 13h5M8 17h3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-review" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.5v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></symbol>
+    <symbol id="i-template" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 9.5h17M9.5 9.5v11" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 019.5 4 8.5 8.5 0 1020 14.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 13.5h.01M10 13.5h.01M14 13.5h.01M18 13.5h.01M8.5 16h7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  </svg>
+
+  <div class="shell" :class="{ 'is-done': allDone }">
+
+    <!-- ============ 顶栏 ============ -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">K</div>
+        <div class="brand-text">
+          <strong>快阅 <span class="brand-sub">· 无框</span></strong>
+          <small>考前定模板 · 考后零框选</small>
+        </div>
+      </div>
+
+      <div class="exam-chip">
+        <span class="exam-dot"></span>
+        <span>{{ exam.name }}</span>
+        <span class="exam-sep">/</span>
+        <span class="exam-muted">{{ exam.subject }}</span>
+        <span class="exam-sep">/</span>
+        <span class="exam-muted">第 {{ currentQuestion.no }} 题 · 满分 {{ fullScore }}</span>
+      </div>
+
+      <div class="top-actions">
+        <div class="progress-wrap" title="阅卷进度">
+          <svg class="ring" viewBox="0 0 40 40">
+            <circle class="ring-bg" cx="20" cy="20" r="16"></circle>
+            <circle class="ring-fg" cx="20" cy="20" r="16"
+                    :stroke-dasharray="ringDash" :stroke-dashoffset="ringOffset"></circle>
+          </svg>
+          <span class="ring-text">{{ doneCount }}/{{ sheets.length }}</span>
+        </div>
+        <button class="icon-btn" @click="toggleTheme" :title="theme === 'dark' ? '切换亮色' : '切换暗色'">
+          <svg><use :href="theme === 'dark' ? '#i-sun' : '#i-moon'"></use></svg>
+        </button>
+        <button class="icon-btn" @click="helpOpen = true" title="快捷键帮助 (?)">
+          <svg><use href="#i-keyboard"></use></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- ============ 左侧导航 ============ -->
+    <nav class="sidebar">
+      <div class="nav-label">工作区</div>
+      <button v-for="n in navItems" :key="n.id" class="nav-item"
+              :class="{ active: view === n.id }" @click="view = n.id">
+        <svg><use :href="'#' + n.icon"></use></svg>
+        <span>{{ n.label }}</span>
+        <span v-if="n.badge" class="nav-badge">{{ n.badge }}</span>
+      </button>
+
+      <div class="nav-spacer"></div>
+      <div class="nav-label">本场状态</div>
+      <div class="mini-stat">
+        <span>待阅</span><b>{{ sheets.length - doneCount }}</b>
+      </div>
+      <div class="mini-stat">
+        <span>存疑</span><b :class="{ warn: uncertainCount }">{{ uncertainCount }}</b>
+      </div>
+      <div class="mini-stat">
+        <span>平均得分</span><b>{{ averageScore }}</b>
+      </div>
+      <div class="sidebar-foot">
+        <span class="offline-dot"></span> 内网运行 · 不连公网
+      </div>
+    </nav>
+
+    <!-- ============ 主区：阅卷工作台 ============ -->
+    <main v-if="view === 'marking'" class="main">
+
+      <!-- 左栏：作答切片 -->
+      <section class="paper-pane">
+        <div class="pane-head">
+          <div class="student-line">
+            <span class="student-name">{{ current.name }}</span>
+            <span class="student-meta">{{ current.no }} · {{ current.klass }}</span>
+          </div>
+          <div class="counter">第 <b>{{ cursor + 1 }}</b> / {{ sheets.length }} 份
+            <span class="prefetch">◈ 下一张已预取</span>
+          </div>
+        </div>
+
+        <div class="paper-scroll">
+          <div class="paper" :key="current.id">
+            <div class="paper-tag">第 {{ currentQuestion.no }} 题 · 主观题作答区（自动切出）</div>
+            <div class="paper-title">{{ currentQuestion.title }}</div>
+            <div class="answer-lines">
+              <p v-for="(line, i) in current.lines" :key="i" class="hand" :style="{ paddingLeft: line.indent + 'px' }">
+                {{ line.text }}
+              </p>
+            </div>
+            <div class="paper-footer">
+              <span>区块 bbox {{ currentQuestion.bbox }}</span>
+              <span>配准 ok · 透视校正 0.7°</span>
+            </div>
+          </div>
+          <div class="paper-hint">此区域由模板自动对齐切出，无需人工划分区块</div>
+        </div>
+      </section>
+
+      <!-- 右栏：评分面板 -->
+      <aside class="score-pane">
+        <div class="score-head">
+          <div>
+            <div class="score-label">键盘打分</div>
+            <div class="score-sub">直接按数字键，回车提交并跳下一份</div>
+          </div>
+          <span class="kbd-cluster"><kbd>0</kbd>–<kbd>9</kbd></span>
+        </div>
+
+        <!-- 大分数 -->
+        <div class="score-display" :class="{ pulse: pulsing, invalid: invalidFlash, full: score === fullScore }">
+          <div class="score-num">
+            <template v-if="score !== null">{{ fmt(score) }}</template>
+            <span v-else class="score-empty">—</span>
+          </div>
+          <div class="score-den">/ {{ fullScore }}</div>
+          <div v-if="digitBuf" class="score-buf">输入中 {{ digitBuf }}<span class="caret">▍</span></div>
+        </div>
+
+        <!-- 得分点 -->
+        <div class="section">
+          <div class="section-title">得分点 <span class="hint-inline">Shift + 1~4 切换</span></div>
+          <div class="points">
+            <button v-for="(p, i) in points" :key="i" class="point"
+                    :class="{ on: p.on }" @click="togglePoint(i)">
+              <span class="point-box"><svg v-if="p.on"><use href="#i-check"></use></svg></span>
+              <span class="point-text">{{ p.text }}</span>
+              <span class="point-score">+{{ p.val }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 常用分档 -->
+        <div class="section">
+          <div class="section-title">常用分档 <span class="hint-inline">可点，也可键盘输入</span></div>
+          <div class="preset-row">
+            <button v-for="v in presets" :key="v" class="preset"
+                    :class="{ active: score === v }" @click="setScore(v)">{{ v }}</button>
+          </div>
+        </div>
+
+        <!-- 批注 -->
+        <div class="section">
+          <div class="section-title">批注 <span class="hint-inline">Tab 聚焦输入框</span></div>
+          <div class="quick-comments">
+            <button v-for="c in quickComments" :key="c" @click="addComment(c)">{{ c }}</button>
+          </div>
+          <input v-model="comment" class="comment-input" placeholder="可选：补充批注…" @keydown.stop>
+        </div>
+
+        <!-- 提交 -->
+        <div class="submit-area">
+          <button class="btn-primary" @click="commit">
+            <svg><use href="#i-check"></use></svg>
+            提交并下一份 <kbd>Enter</kbd>
+          </button>
+          <div class="submit-row">
+            <button class="btn-ghost" @click="undo">撤销 <kbd>Esc</kbd></button>
+            <button class="btn-ghost" @click="prev">上一份 <kbd>K</kbd></button>
+            <button class="btn-ghost" @click="next">跳过 <kbd>J</kbd></button>
+          </div>
+          <div v-if="toast" class="toast" :class="toast.type">{{ toast.text }}</div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- ============ 主区：存疑复核 ============ -->
+    <main v-else-if="view === 'review'" class="main single">
+      <div class="view-card">
+        <div class="view-head"><h2>存疑复核队列</h2><span>仅复核识别置信度不足的填涂，不做全量复核</span></div>
+        <div class="review-list">
+          <div v-for="(u, i) in uncertain" :key="u.no" class="review-row" :class="{ focused: i === 0 }">
+            <span class="r-no">{{ u.no }}</span>
+            <span class="r-name">{{ u.name }}</span>
+            <span class="r-q">第 {{ u.q }} 题</span>
+            <span class="r-detected">识别 <b>{{ u.detected }}</b> · 置信度 {{ u.conf }}%</span>
+            <span class="r-opts">
+              <button v-for="o in ['A','B','C','D']" :key="o" :class="{ sel: u.confirmed === o }"
+                      @click="u.confirmed = o">{{ o }}</button>
+            </span>
+            <span class="r-state">{{ u.confirmed ? '已确认' : '待确认' }}</span>
+          </div>
+        </div>
+        <div class="view-foot">按 <kbd>Enter</kbd> 批量确认当前页 · 复核结果直接进入成绩汇总</div>
+      </div>
+    </main>
+
+    <!-- ============ 主区：统计面板 ============ -->
+    <main v-else-if="view === 'stats'" class="main single">
+      <div class="view-card">
+        <div class="view-head"><h2>成绩统计</h2><span>PostgreSQL 窗口函数预聚合 · 秒级出结果</span></div>
+        <div class="stat-cards">
+          <div class="stat-card"><span>已批</span><b>{{ doneCount }}<small>份</small></b></div>
+          <div class="stat-card"><span>平均得分率</span><b>{{ rate }}<small>%</small></b></div>
+          <div class="stat-card"><span>满分</span><b>{{ fullCount }}<small>人</small></b></div>
+          <div class="stat-card"><span>存疑待复核</span><b>{{ uncertainCount }}<small>项</small></b></div>
+        </div>
+        <div class="section-title chart-title">分数段分布</div>
+        <div class="bars">
+          <div v-for="b in buckets" :key="b.label" class="bar-col">
+            <div class="bar" :style="{ height: b.h + 'px' }"><span>{{ b.n }}</span></div>
+            <div class="bar-label">{{ b.label }}</div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- ============ 主区：模板编辑 ============ -->
+    <main v-else-if="view === 'template'" class="main single">
+      <div class="view-card">
+        <div class="view-head"><h2>答题卡模板</h2><span>一次定义，多场复用 · 相对坐标自动适配扫描分辨率</span></div>
+        <div class="tpl-wrap">
+          <div class="tpl-canvas">
+            <div v-for="b in blocks" :key="b.type + b.id" class="tpl-block" :style="b.style">
+              <span>{{ b.label }}</span>
+            </div>
+            <div class="tpl-corner tl"></div><div class="tpl-corner tr"></div>
+            <div class="tpl-corner bl"></div><div class="tpl-corner br"></div>
+          </div>
+          <div class="tpl-list">
+            <div class="section-title">区块定义</div>
+            <div v-for="b in blocks" :key="b.type + b.id" class="tpl-row">
+              <span class="tpl-swatch" :style="{ background: b.color }"></span>
+              <span>{{ b.label }}</span><code>{{ b.coord }}</code>
+            </div>
+            <div class="tpl-note">考后扫描图经四角透视变换配准后，按上述比例自动切区块——<b>零框选</b>。</div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- ============ 主区：发布成绩 ============ -->
+    <main v-else class="main single">
+      <div class="view-card">
+        <div class="view-head"><h2>发布成绩</h2><span>不做公网学生端 · 导出离线自包含查询包</span></div>
+        <div class="publish-box">
+          <div class="publish-icon"><svg><use href="#i-send"></use></svg></div>
+          <h3>成绩查询_六年级数学期中.html</h3>
+          <p>内联样式、Vue 运行时与 AES-GCM 密文的单文件。老师发班级群，学生双击离线打开，输入学号 + 查询码即可查看总分、排名与错题。</p>
+          <ul>
+            <li>零网络请求，不暴露学生端</li>
+            <li>仅解密当前学生数据，SHA-256 校验完整性</li>
+            <li>发布记录留痕，可重新生成作废旧包</li>
+          </ul>
+          <button class="btn-primary wide" :disabled="!allDone" @click="publish">
+            <svg><use href="#i-send"></use></svg>
+            {{ allDone ? '一键导出查询包' : '全部批完后可导出' }}
+          </button>
+          <div v-if="published" class="published-ok">✓ 已导出并打开目录（演示）</div>
+        </div>
+      </div>
+    </main>
+
+    <!-- ============ 底部快捷键条 ============ -->
+    <footer class="statusbar">
+      <div class="keys">
+        <span><kbd>0</kbd>–<kbd>9</kbd> 打分</span>
+        <span><kbd>Enter</kbd> 提交下一份</span>
+        <span><kbd>J</kbd><kbd>K</kbd> 翻页</span>
+        <span><kbd>Backspace</kbd> 清空</span>
+        <span><kbd>+</kbd><kbd>-</kbd> ±0.5</span>
+        <span><kbd>Space</kbd> 满分</span>
+        <span><kbd>Esc</kbd> 撤销</span>
+        <span><kbd>Shift</kbd>+<kbd>1~4</kbd> 得分点</span>
+        <span><kbd>?</kbd> 帮助</span>
+      </div>
+      <div class="status-right">{{ clock }}</div>
+    </footer>
+
+    <!-- ============ 帮助浮层 ============ -->
+    <div v-if="helpOpen" class="overlay" @click.self="helpOpen = false">
+      <div class="help-card">
+        <div class="help-head"><h2>键盘速查</h2><button class="icon-btn" @click="helpOpen = false">✕</button></div>
+        <div class="help-grid">
+          <div v-for="h in helpRows" :key="h.keys.join()" class="help-row">
+            <span class="help-keys"><kbd v-for="x in h.keys" :key="x">{{ x }}</kbd></span>
+            <span>{{ h.d }}</span>
+          </div>
+        </div>
+        <div class="help-foot">手不离键盘，阅卷全程不需要鼠标。输入框聚焦时不劫持按键。</div>
+      </div>
+    </div>
+
+    <!-- ============ 完成庆祝 ============ -->
+    <div v-if="allDone && celebrate" class="celebrate">
+      <div class="celebrate-card">
+        <div class="celebrate-icon"><svg><use href="#i-check"></use></svg></div>
+        <h2>本场阅卷完成</h2>
+        <p>{{ sheets.length }} 份全部批完 · 平均得分 {{ averageScore }} / {{ fullScore }}</p>
+        <button class="btn-primary" @click="celebrate = false; view = 'publish'">去发布成绩</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="vue.global.prod.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

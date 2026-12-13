@@ -21,7 +21,7 @@ import {
   type Statistics,
 } from "../api";
 
-const props = defineProps<{ examId: number; examName: string }>();
+const props = defineProps<{ examId: number; examName: string; initialTab?: "stats" | "bind" | "publish" }>();
 const emit = defineEmits<{ back: [] }>();
 
 const stats = ref<Statistics | null>(null);
@@ -33,7 +33,7 @@ const queryCode = ref("");
 const busy = ref(false);
 const status = ref("");
 const error = ref("");
-const tab = ref<"stats" | "bind" | "publish">("stats");
+const tab = ref<"stats" | "bind" | "publish">(props.initialTab ?? "stats");
 
 async function loadStats() {
   error.value = "";
