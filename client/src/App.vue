@@ -366,9 +366,6 @@ onMounted(() => {
         <span><kbd>0</kbd>–<kbd>9</kbd> 打分</span>
         <span><kbd>Enter</kbd> 提交下一份</span>
         <span><kbd>J</kbd><kbd>K</kbd> 翻页</span>
-        <span><kbd>Backspace</kbd> 清空</span>
-        <span><kbd>+</kbd><kbd>-</kbd> ±0.5</span>
-        <span><kbd>Space</kbd> 满分</span>
         <span><kbd>Esc</kbd> 撤销</span>
         <span><kbd>Shift</kbd>+<kbd>1~4</kbd> 得分点</span>
         <span><kbd>?</kbd> 帮助</span>

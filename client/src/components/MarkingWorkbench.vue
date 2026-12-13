@@ -71,9 +71,6 @@ const helpRows = [
   { keys: ["Enter"], d: "提交并跳下一份" },
   { keys: ["J"], d: "跳过 / 下一份" },
   { keys: ["K"], d: "上一份" },
-  { keys: ["Backspace"], d: "清空当前输入" },
-  { keys: ["+", "-"], d: "±0.5 微调" },
-  { keys: ["Space"], d: "直接给满分" },
   { keys: ["Esc"], d: "撤销输入 / 回退" },
   { keys: ["Shift", "1~4"], d: "切换得分点（自动分值）" },
   { keys: ["?"], d: "打开本速查表" },
@@ -123,11 +120,6 @@ function setScore(v: number, fromDigit = false) {
     digitBuf.value = "";
   }
   pulse();
-}
-function nudge(delta: number) {
-  if (bufTimer) clearTimeout(bufTimer);
-  digitBuf.value = "";
-  setScore(clamp((score.value === null ? 0 : score.value) + delta));
 }
 function clearInput() {
   if (bufTimer) clearTimeout(bufTimer);
@@ -339,13 +331,9 @@ function onKey(e: KeyboardEvent) {
   }
   if (/^[0-9]$/.test(k)) appendDigit(k);
   else if (k === "Enter") void commit();
-  else if (k === "Backspace") clearInput();
   else if (k === "Escape") undo();
   else if (k === "j" || k === "J" || k === "ArrowRight") next();
   else if (k === "k" || k === "K" || k === "ArrowLeft") prev();
-  else if (k === "+" || k === "=") nudge(0.5);
-  else if (k === "-" || k === "_") nudge(-0.5);
-  else if (k === " " || e.code === "Space") setScore(fullScore.value);
   else if (e.shiftKey && /^Digit[1-4]$/.test(e.code)) togglePoint(Number(e.code.slice(5)) - 1);
   else return;
   e.preventDefault();
