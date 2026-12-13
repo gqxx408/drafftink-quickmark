@@ -1,0 +1,14 @@
+:root {
+  color-scheme: dark;
+  font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-size: 14px; /* §9 视力友好：正文 >= 14px */
+}
+body { margin: 0; background: #12141a; color: #e8eaed; }
+button {
+  font: inherit; color: inherit; background: #2a6df4; border: 0;
+  border-radius: 6px; padding: 8px 16px; cursor: pointer;
+}
+button:disabled { opacity: .5; cursor: default; }
+.card { background: #1c1f27; border: 1px solid #2e3340; border-radius: 8px; padding: 16px; }
+.muted { color: #9aa0aa; }
+.mono { font-variant-numeric: tabular-nums; font-family: ui-monospace, monospace; }

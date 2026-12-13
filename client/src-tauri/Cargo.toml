@@ -1,0 +1,21 @@
+[package]
+name = "quickmark-client"
+version = "0.1.0"
+description = "QuickMark 阅卷客户端（Tauri 2）"
+edition = "2024"
+
+[lib]
+name = "quickmark_client_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", features = ["json"] }
+
+# 独立 crate：不被根目录 workspace 收纳，保持与 server 不同的 target 目录
+[workspace]

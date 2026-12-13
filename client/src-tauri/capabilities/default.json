@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "M0 最小权限：仅 core:default（HTTP 由 Rust 侧 reqwest 发起，无需插件权限）",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

@@ -1,0 +1,22 @@
+# Rust
+target/
+**/*.rs.bk
+
+# Node / Vite
+node_modules/
+client/dist/
+
+# Tauri 生成的 schema（构建时再由 tauri-build 产出）
+client/src-tauri/gen/schemas/
+
+# SQLx 开发期环境（元数据 .sqlx/ 需入库供 CI offline 编译）
+.env
+.env.*
+!.env.example
+
+# 数据与日志
+data/templates/*
+data/scans/*
+!data/templates/.gitkeep
+!data/scans/.gitkeep
+*.log

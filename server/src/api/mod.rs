@@ -1,0 +1,56 @@
+//! 内网 API 路由（技术文档 §6）。单机形态默认只监听 127.0.0.1，无公网入口。
+
+pub mod templates;
+
+use axum::extract::FromRef;
+use axum::routing::get;
+use axum::Json;
+use axum::Router;
+use serde::Serialize;
+use sqlx::PgPool;
+
+use crate::error::AppResult;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: PgPool,
+}
+
+// Axum 0.8 要求 handler 的 State 可由外层提取；显式实现保持与嵌套 Router 兼容。
+impl FromRef<AppState> for PgPool {
+    fn from_ref(state: &AppState) -> Self {
+        state.pool.clone()
+    }
+}
+
+/// 统一响应：{ "code": 0, "data": ..., "message": "" }（§6.2）
+#[derive(Debug, Serialize)]
+pub struct ApiResponse<T: Serialize> {
+    pub code: i32,
+    pub data: T,
+    pub message: String,
+}
+
+impl<T: Serialize> ApiResponse<T> {
+    pub fn ok(data: T) -> Self {
+        Self { code: 0, data, message: String::new() }
+    }
+}
+
+/// GET /api/health —— 供客户端与 CI 探活。
+async fn health() -> AppResult<Json<ApiResponse<serde_json::Value>>> {
+    Ok(Json(ApiResponse::ok(serde_json::json!({ "status": "ok" }))))
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/health", get(health))
+        .route(
+            "/api/templates",
+            get(templates::list).post(templates::create),
+        )
+        .route(
+            "/api/templates/{id}",
+            get(templates::get_by_id).put(templates::update),
+        )
+}

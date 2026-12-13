@@ -1,0 +1,18 @@
+services:
+  pg:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: quickmark
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PG_PASSWORD}
+    ports:
+      - "127.0.0.1:5432:5432" # 仅本机；多教师机时改内网段并加防火墙（§1.4 C1）
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d quickmark"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+volumes:
+  pgdata:
