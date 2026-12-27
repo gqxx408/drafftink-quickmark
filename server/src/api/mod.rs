@@ -1,6 +1,7 @@
 //! 内网 API 路由（技术文档 §6）。单机形态默认只监听 127.0.0.1，无公网入口。
 
 pub mod align;
+pub mod exchange;
 pub mod marking;
 pub mod publish;
 pub mod statistics;
@@ -49,7 +50,11 @@ pub struct ApiResponse<T: Serialize> {
 
 impl<T: Serialize> ApiResponse<T> {
     pub fn ok(data: T) -> Self {
-        Self { code: 0, data, message: String::new() }
+        Self {
+            code: 0,
+            data,
+            message: String::new(),
+        }
     }
 }
 
@@ -84,4 +89,5 @@ pub fn business_router() -> Router<AppState> {
         .merge(students::router())
         .merge(statistics::router())
         .merge(publish::router())
+        .merge(exchange::router())
 }

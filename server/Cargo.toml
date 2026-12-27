@@ -28,10 +28,11 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # P0 身份收敛：统一用 drafftink-id 的 JWKS 公钥验签 Bearer token
 drafftink-id-client = { path = "../../drafftink-id/client" }
+# P3 交换包契约（HomeworkPackage / ExchangeResultPackage）与客观判分函数
+drafftink-contracts = { path = "../../drafftink-contracts" }
 
 [dev-dependencies]
 # 测试内起真实 id 服务、直签 token，走完整 HTTP 验签链路
 drafftink-id = { path = "../../drafftink-id" }
-drafftink-contracts = { path = "../../drafftink-contracts" }
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
 uuid = { version = "1", features = ["v4"] }

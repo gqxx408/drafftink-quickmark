@@ -63,6 +63,11 @@
 - `POST /api/students` 导入名册（每行 `学号,姓名,班级`）；`POST /api/exams/{id}/bind` 批量把答题卡绑定学号。统计/查询包只含已绑定学生。
 - `GET /api/exams/{id}/statistics`：PG 窗口函数 `RANK()/PERCENT_RANK()` 算排名与百分位，预聚合缓存到 `exam_statistics`（avg / distribution / questions），整页一次返回。
 - `POST /api/exams/{id}/publish`：`{ query_code }` → 每生 JSON（总分/排名/错题/批注）用 **PBKDF2-HMAC-SHA256(120000) + AES-256-GCM** 加密（每生独立 12B nonce），tera 渲染为单文件 HTML（内联 CSS/JS、零网络请求）；sha256 写 `query_packages`。
+- P3 交换包接口（契约在 `drafftink-contracts::exchange`）：
+  - `POST /api/exchange/packages`：收 `HomeworkPackage`（含题目引用、名册、作答），按 `package_id` 幂等建考试/答案/名册/作答并复用统计口径，替代人工 xlsx 导名册。
+  - `GET /api/exchange/packages/{package_id}/result` / `POST .../finalize`：返回契约 `ExchangeResultPackage`（逐生逐题得分 + 逐题正确率/区分度），并发 `grade.updated` 到本地 `event_outbox`。
+  - `GET /api/exchange/outbox` / `POST /api/exchange/outbox/ack`：供 gateway 薄 relay 拉取并确认回流事件。
+  - `GET /api/exchange/packages/{package_id}/item-stats`：输出仅含 examgen `itemId` 引用题的质量分回写明细。
 - 学生双击 HTML，输入学号 + 查询码，浏览器 `crypto.subtle` 解密；页面先以 SHA-256 校验内联密文完整性。**密钥 = 学号 + 查询码**，查询码须与文件分开告知。
 - 安全边界：单文件含全班加密数据，仅防随手翻看/误传泄露，不抗专业破解（§4.6.3）。
 

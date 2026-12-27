@@ -54,7 +54,7 @@ pub struct StudentRow {
 /// 把 M3 的 answer_sheets.total_score / objective_answers / subjective_scores
 /// 展开为 score_details，并用 RANK()/PERCENT_RANK() 窗口函数刷新 scores。
 /// 未绑定学生的答题卡跳过（统计只针对已绑定名册的学生）。
-async fn refresh_aggregates(pool: &PgPool, exam_id: i64) -> AppResult<()> {
+pub(crate) async fn refresh_aggregates(pool: &PgPool, exam_id: i64) -> AppResult<()> {
     let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM score_details WHERE exam_id = $1")
         .bind(exam_id)
@@ -123,7 +123,7 @@ async fn refresh_aggregates(pool: &PgPool, exam_id: i64) -> AppResult<()> {
 }
 
 /// 预聚合常用统计到 exam_statistics（§4.5）
-async fn cache_statistics(pool: &PgPool, exam_id: i64) -> AppResult<()> {
+pub(crate) async fn cache_statistics(pool: &PgPool, exam_id: i64) -> AppResult<()> {
     // summary: 人数/平均/最高/最低
     let summary: serde_json::Value = sqlx::query_scalar(
         r#"
