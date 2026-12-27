@@ -15,6 +15,9 @@ pub enum AppError {
     #[error("资源不存在: {0}")]
     NotFound(String),
 
+    #[error("未授权: {0}")]
+    Unauthorized(String),
+
     #[error("数据库错误")]
     Database(#[from] sqlx::Error),
 
@@ -27,6 +30,7 @@ impl AppError {
         match self {
             AppError::BadRequest(_) => 40001,
             AppError::NotFound(_) => 40401,
+            AppError::Unauthorized(_) => 40101,
             AppError::Database(_) => 50001,
             AppError::Internal(_) => 50000,
         }
@@ -36,6 +40,7 @@ impl AppError {
         match self {
             AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
             AppError::NotFound(_) => StatusCode::NOT_FOUND,
+            AppError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             AppError::Database(_) | AppError::Internal(_) => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }

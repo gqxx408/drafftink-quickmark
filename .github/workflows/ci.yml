@@ -16,6 +16,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # server 依赖 ../../drafftink-id/client（间接依赖 ../drafftink-contracts），CI 需显式拉取
+      - uses: actions/checkout@v4
+        with:
+          repository: gqxx408/drafftink-contracts
+          path: .deps/drafftink-contracts
+          fetch-depth: 1
+      - uses: actions/checkout@v4
+        with:
+          repository: gqxx408/drafftink-id
+          path: .deps/drafftink-id
+          fetch-depth: 1
+      - name: 建立 path 依赖软链
+        shell: bash
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.."
+          ln -sfn "$GITHUB_WORKSPACE/.deps/drafftink-contracts" "$GITHUB_WORKSPACE/../drafftink-contracts"
+          ln -sfn "$GITHUB_WORKSPACE/.deps/drafftink-id" "$GITHUB_WORKSPACE/../drafftink-id"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
