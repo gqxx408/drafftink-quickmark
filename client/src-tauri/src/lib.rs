@@ -374,9 +374,104 @@ async fn push_stats(app: tauri::AppHandle, stats: serde_json::Value) -> Result<(
         .map_err(|e| e.to_string())
 }
 
+// ── 原生对话框（文档 §7.1：pick_scan_folder / export_query_package）──
+
+fn path_to_string(p: tauri_plugin_dialog::FilePath) -> Result<String, String> {
+    p.into_path()
+        .map(|pb| pb.to_string_lossy().into_owned())
+        .map_err(|e| format!("路径转换失败: {e}"))
+}
+
+/// 原生选择扫描图目录（取消返回 None）
+#[tauri::command]
+async fn pick_scan_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    match app
+        .dialog()
+        .file()
+        .set_title("选择扫描图目录")
+        .blocking_pick_folder()
+    {
+        Some(p) => Ok(Some(path_to_string(p)?)),
+        None => Ok(None),
+    }
+}
+
+/// 原生选择基准图（PNG/JPG/JPEG/BMP/WEBP）
+#[tauri::command]
+async fn pick_template_image(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    match app
+        .dialog()
+        .file()
+        .set_title("选择答题卡基准图")
+        .add_filter("图片", &["png", "jpg", "jpeg", "bmp", "webp"])
+        .blocking_pick_file()
+    {
+        Some(p) => Ok(Some(path_to_string(p)?)),
+        None => Ok(None),
+    }
+}
+
+/// 列出目录中的扫描图（按文件名排序），供配准页直接展示
+#[tauri::command]
+async fn list_images_in_folder(folder: String) -> Result<Vec<String>, String> {
+    const EXTS: &[&str] = &["png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp"];
+    let dir = std::path::Path::new(&folder);
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("无法读取目录 {folder}: {e}"))?;
+    let mut paths = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let ok = p
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| EXTS.contains(&s.to_ascii_lowercase().as_str()))
+            .unwrap_or(false);
+        if ok && p.is_file() {
+            paths.push(p.to_string_lossy().into_owned());
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+/// 原生保存查询包：复制生成文件到用户指定位置并打开所在目录（§7.1 export_query_package）
+#[tauri::command]
+async fn export_query_package(
+    app: tauri::AppHandle,
+    source_path: String,
+    default_name: String,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let target = app
+        .dialog()
+        .file()
+        .set_title("导出成绩查询包")
+        .set_file_name(&default_name)
+        .add_filter("HTML 查询包", &["html", "htm"])
+        .blocking_save_file();
+    let Some(target) = target else { return Ok(None) };
+    let target_path = target
+        .into_path()
+        .map_err(|e| format!("路径转换失败: {e}"))?;
+    std::fs::copy(&source_path, &target_path)
+        .map_err(|e| format!("复制查询包失败: {e}"))?;
+    // 打开所在目录方便老师发班级群（失败不阻断导出）
+    if let Some(dir) = target_path.parent() {
+        #[cfg(target_os = "windows")]
+        let _ = std::process::Command::new("explorer").arg(dir).spawn();
+        #[cfg(target_os = "macos")]
+        let _ = std::process::Command::new("open").arg(dir).spawn();
+        #[cfg(target_os = "linux")]
+        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+    }
+    Ok(Some(target_path.to_string_lossy().into_owned()))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             fetch_templates,
             fetch_template,
@@ -408,6 +503,10 @@ pub fn run() {
             finalize_exchange_package,
             list_exchange_outbox,
             ack_exchange_outbox,
+            pick_scan_folder,
+            pick_template_image,
+            list_images_in_folder,
+            export_query_package,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

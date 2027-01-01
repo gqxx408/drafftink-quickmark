@@ -16,6 +16,7 @@ import {
   listStudents,
   bindSheets,
   publishPackage,
+  exportQueryPackage,
   openStatsWindow,
   pushStats,
   type Statistics,
@@ -30,6 +31,7 @@ const sheets = ref<Array<{ id: number; student_no: string | null; student_name: 
 const packages = ref<Array<{ id: number; file_name: string; sha256: string }>>([]);
 const rosterText = ref("");
 const queryCode = ref("");
+const lastPackage = ref<{ file_path: string; file_name: string } | null>(null);
 const busy = ref(false);
 const status = ref("");
 const error = ref("");
@@ -118,12 +120,26 @@ async function doPublish() {
   error.value = "";
   try {
     const r = await publishPackage(props.examId, queryCode.value);
-    status.value = `已生成 ${r.student_count} 人查询包：${r.file_name}（${(r.size_bytes / 1024).toFixed(0)} KB）\n路径：${r.file_path}\nsha256：${r.sha256}`;
+    lastPackage.value = { file_path: r.file_path, file_name: r.file_name };
+    status.value = `已生成 ${r.student_count} 人查询包：${r.file_name}（${(r.size_bytes / 1024).toFixed(0)} KB）\nsha256：${r.sha256}\n点击「导出查询包」选择保存位置`;
+    // 生成后直接弹原生保存对话框，一键导出到老师指定位置
+    await exportCurrentPackage();
     await loadPackages();
   } catch (e) {
     error.value = String(e);
   } finally {
     busy.value = false;
+  }
+}
+
+/** 原生保存对话框：导出已生成的查询包并打开所在目录 */
+async function exportCurrentPackage() {
+  if (!lastPackage.value) return;
+  try {
+    const saved = await exportQueryPackage(lastPackage.value.file_path, lastPackage.value.file_name);
+    if (saved) status.value = `已导出到：${saved}`;
+  } catch (e) {
+    error.value = String(e);
   }
 }
 
@@ -259,7 +275,14 @@ onMounted(() => {
       <h3>发布离线查询包</h3>
       <p class="muted">全班数据按学号+查询码派生密钥（PBKDF2）后 AES-GCM 加密，渲染为单文件 HTML；零网络请求，发班级群即可查分。</p>
       <label>查询码 <input v-model="queryCode" type="password" placeholder="如：班级统一码，与学号分开告知" /></label>
-      <button class="primary" :disabled="busy" @click="doPublish">{{ busy ? "生成中…" : "生成查询包" }}</button>
+      <div class="row" style="margin-top:10px">
+        <button class="btn-primary" style="width:auto;padding:9px 18px" :disabled="busy" @click="doPublish">
+          {{ busy ? "生成中…" : "生成并导出查询包" }}
+        </button>
+        <button v-if="lastPackage" class="btn-ghost" style="flex:none" :disabled="busy" @click="exportCurrentPackage">
+          重新导出
+        </button>
+      </div>
 
       <h3>发布记录</h3>
       <div v-for="p in packages" :key="p.id" class="card pkg">

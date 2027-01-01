@@ -243,3 +243,25 @@ export function listExchangeOutbox(): Promise<Array<Record<string, unknown>>> {
 export function ackExchangeOutbox(eventId: string): Promise<unknown> {
   return unwrap("ack_exchange_outbox", { eventId });
 }
+
+// ── 原生对话框（文档 §7.1）──────────────────────────────────
+
+/** 原生选择扫描图目录；取消返回 null */
+export function pickScanFolder(): Promise<string | null> {
+  return invoke<string | null>("pick_scan_folder");
+}
+
+/** 原生选择答题卡基准图；取消返回 null */
+export function pickTemplateImage(): Promise<string | null> {
+  return invoke<string | null>("pick_template_image");
+}
+
+/** 列出目录中的扫描图（按文件名排序） */
+export function listImagesInFolder(folder: string): Promise<string[]> {
+  return invoke<string[]>("list_images_in_folder", { folder });
+}
+
+/** 原生保存查询包到指定位置并打开所在目录；取消返回 null */
+export function exportQueryPackage(sourcePath: string, defaultName: string): Promise<string | null> {
+  return invoke<string | null>("export_query_package", { sourcePath, defaultName });
+}

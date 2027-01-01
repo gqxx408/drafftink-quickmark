@@ -8,6 +8,7 @@
  * - 保存前校验（与 server/src/template.rs 同规则）
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import {
   blockLabel,
   createEmptyDefinition,
@@ -16,7 +17,7 @@ import {
   type Block,
   type TemplateDefinition,
 } from "../definition";
-import { createTemplate, deriveTemplate, updateTemplate } from "../api";
+import { createTemplate, deriveTemplate, updateTemplate, pickTemplateImage } from "../api";
 
 const props = defineProps<{
   /** 编辑已有模板时传入；新建时不传 */
@@ -57,6 +58,32 @@ const aspect = computed(() => def.page_size.width / def.page_size.height);
 const currentBlock = computed(() =>
   selected.value === null ? null : def.blocks[selected.value],
 );
+
+/** 把本地绝对路径转成 asset:// 预览 URL（assetProtocol 已在 tauri.conf 开启） */
+const imageSrc = computed(() => {
+  const p = baseImagePath.value.trim();
+  if (!p) return "";
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    return convertFileSrc(p);
+  }
+  return p; // 浏览器预览兜底
+});
+
+async function chooseBaseImage() {
+  const picked = await pickTemplateImage();
+  if (!picked) return;
+  baseImagePath.value = picked;
+  def.base_image = picked;
+}
+
+/** 图片加载后按真实像素同步页面尺寸，相对坐标才与基准图一致 */
+function onImageLoad(e: Event) {
+  const img = e.target as HTMLImageElement;
+  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+    def.page_size.width = img.naturalWidth;
+    def.page_size.height = img.naturalHeight;
+  }
+}
 
 watch(
   () => def,
@@ -204,6 +231,7 @@ async function save() {
   saving.value = true;
   saveError.value = "";
   try {
+    def.base_image = baseImagePath.value.trim() || undefined;
     const payload = {
       name: def.name,
       definition: JSON.parse(JSON.stringify(def)) as Record<string, unknown>,
@@ -241,7 +269,10 @@ function pct(v: number): string {
       <section>
         <div class="meta">
           <label>模板名 <input v-model="def.name" /></label>
-          <label>基准图路径 <input v-model="baseImagePath" placeholder="data/templates/xxx.png" /></label>
+          <div class="base-picker">
+            <label>基准图 <input v-model="baseImagePath" placeholder="选择空白答题卡基准图" /></label>
+            <button class="btn-ghost" style="flex:none" @click="chooseBaseImage">选择图片</button>
+          </div>
           <label>页面宽 <input v-model.number="def.page_size.width" type="number" min="1" /></label>
           <label>页面高 <input v-model.number="def.page_size.height" type="number" min="1" /></label>
         </div>
@@ -254,6 +285,7 @@ function pct(v: number): string {
           @pointermove="onPointerMove"
           @pointerup="onPointerUp"
         >
+          <img v-if="imageSrc" class="base-image" :src="imageSrc" alt="答题卡基准图" @load="onImageLoad" />
           <div
             v-for="(b, i) in def.blocks"
             :key="i"
@@ -350,7 +382,9 @@ function pct(v: number): string {
 h2 { font-size: 20px; margin: 0; }
 h3 { font-size: 15px; margin: 20px 0 8px; }
 .grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; margin-top: 20px; }
-.meta { display: grid; grid-template-columns: 2fr 2fr 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+.meta { display: grid; grid-template-columns: 1.5fr 2.2fr 0.8fr 0.8fr; gap: 8px; margin-bottom: 12px; align-items: end; }
+.base-picker { display: flex; gap: 6px; align-items: end; }
+.base-picker label { flex: 1; min-width: 0; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 input, select {
   background: var(--input); color: var(--fg); border: 1px solid var(--line);
@@ -360,6 +394,10 @@ input, select {
   position: relative; width: 100%; max-height: 62vh; margin: 0 auto;
   background: var(--fg); border: 1px solid var(--line); border-radius: 6px;
   overflow: hidden; touch-action: none; cursor: crosshair;
+}
+.base-image {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: fill; pointer-events: none; user-select: none;
 }
 .block {
   position: absolute; box-sizing: border-box; border: 2px solid var(--blue);
