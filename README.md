@@ -68,6 +68,7 @@
   - `GET /api/exchange/packages/{package_id}/result` / `POST .../finalize`：返回契约 `ExchangeResultPackage`（逐生逐题得分 + 逐题正确率/区分度），并发 `grade.updated` 到本地 `event_outbox`。
   - `GET /api/exchange/outbox` / `POST /api/exchange/outbox/ack`：供 gateway 薄 relay 拉取并确认回流事件。
   - `GET /api/exchange/packages/{package_id}/item-stats`：输出仅含 examgen `itemId` 引用题的质量分回写明细。
+  - 客户端「交换包互联」页：粘贴 HomeworkPackage JSON 收包阅卷、查看逐题统计与回传包、复制回传包 JSON、`finalize` 发出 `grade.updated`、查看/确认 outbox；宿主进程设 `QUICKMARK_TOKEN`（`aud=quickmark` 的 id token）后由 Rust 壳注入 Bearer，前端不接触令牌。
 - 学生双击 HTML，输入学号 + 查询码，浏览器 `crypto.subtle` 解密；页面先以 SHA-256 校验内联密文完整性。**密钥 = 学号 + 查询码**，查询码须与文件分开告知。
 - 安全边界：单文件含全班加密数据，仅防随手翻看/误传泄露，不抗专业破解（§4.6.3）。
 

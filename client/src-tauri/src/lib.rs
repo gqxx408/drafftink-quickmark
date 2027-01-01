@@ -41,6 +41,15 @@ fn api_base() -> String {
     std::env::var("QUICKMARK_API_BASE").unwrap_or_else(|_| DEFAULT_API_BASE.into())
 }
 
+/// 统一身份收敛后业务路由需 Bearer（`aud=quickmark` 的 id token）；
+/// 由宿主进程环境变量注入，前端不接触 token。
+fn api_token() -> Option<String> {
+    std::env::var("QUICKMARK_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
 /// 统一内网请求：任何非 2xx 或非 0 业务码都转成前端可读错误。
 async fn call_api<T: DeserializeOwned>(
     method: reqwest::Method,
@@ -50,6 +59,9 @@ async fn call_api<T: DeserializeOwned>(
     let url = format!("{}{}", api_base(), path);
     let client = reqwest::Client::new();
     let mut req = client.request(method, &url);
+    if let Some(token) = api_token() {
+        req = req.bearer_auth(token);
+    }
     if let Some(payload) = body {
         req = req.json(payload);
     }
@@ -277,6 +289,59 @@ async fn list_packages(id: i64) -> Result<ApiEnvelope<Vec<serde_json::Value>>, S
     call_api(reqwest::Method::GET, &format!("/api/exams/{id}/packages"), None).await
 }
 
+// ── P3 作业/答卷交换包（跨产品主链）────────────────────────────
+
+/// POST /api/exchange/packages —— 收 homework 作业包并按包阅卷
+#[tauri::command]
+async fn ingest_exchange_package(
+    package: serde_json::Value,
+) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(reqwest::Method::POST, "/api/exchange/packages", Some(&package)).await
+}
+
+/// GET /api/exchange/packages/{packageId}/result —— 取回传结果包
+#[tauri::command]
+async fn get_exchange_result(
+    package_id: String,
+) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(
+        reqwest::Method::GET,
+        &format!("/api/exchange/packages/{package_id}/result"),
+        None,
+    )
+    .await
+}
+
+/// POST /api/exchange/packages/{packageId}/finalize —— 汇总并发出 grade.updated
+#[tauri::command]
+async fn finalize_exchange_package(
+    package_id: String,
+) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(
+        reqwest::Method::POST,
+        &format!("/api/exchange/packages/{package_id}/finalize"),
+        None,
+    )
+    .await
+}
+
+/// GET /api/exchange/outbox —— 待投递的 grade.updated 事件
+#[tauri::command]
+async fn list_exchange_outbox() -> Result<ApiEnvelope<Vec<serde_json::Value>>, String> {
+    call_api(reqwest::Method::GET, "/api/exchange/outbox?limit=100", None).await
+}
+
+/// POST /api/exchange/outbox/ack —— 确认事件已投递（网关使用，也供排障手动确认）
+#[tauri::command]
+async fn ack_exchange_outbox(event_id: String) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(
+        reqwest::Method::POST,
+        "/api/exchange/outbox/ack",
+        Some(&serde_json::json!({ "eventId": event_id })),
+    )
+    .await
+}
+
 // ── M5 双屏（§4.4：主屏阅卷、副屏统计）────────────────────────
 
 /// 显示/聚焦统计副窗口（若无则创建）
@@ -338,6 +403,11 @@ pub fn run() {
             list_packages,
             open_stats_window,
             push_stats,
+            ingest_exchange_package,
+            get_exchange_result,
+            finalize_exchange_package,
+            list_exchange_outbox,
+            ack_exchange_outbox,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

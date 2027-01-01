@@ -20,6 +20,7 @@ import AlignView from "./components/AlignView.vue";
 import MarkingWorkbench from "./components/MarkingWorkbench.vue";
 import StatsPanel from "./components/StatsPanel.vue";
 import FeedbackPanel from "./components/FeedbackPanel.vue";
+import ExchangePanel from "./components/ExchangePanel.vue";
 import { theme, toggleTheme } from "./theme";
 
 const templates = ref<Template[]>([]);
@@ -27,7 +28,7 @@ const error = ref("");
 const loading = ref(false);
 
 // 主视图
-type View = "marking" | "review" | "template" | "stats" | "publish" | "align" | "exams" | "feedback";
+type View = "marking" | "review" | "template" | "stats" | "publish" | "align" | "exams" | "feedback" | "exchange";
 const view = ref<View>("exams");
 
 // 编辑器状态
@@ -244,6 +245,9 @@ onMounted(() => {
       <button class="nav-item" :class="{ active: view === 'feedback' }" @click="view = 'feedback'">
         <svg><use href="#i-feedback"></use></svg><span>试用反馈</span>
       </button>
+      <button class="nav-item" :class="{ active: view === 'exchange' }" @click="view = 'exchange'">
+        <svg><use href="#i-send"></use></svg><span>交换包互联</span>
+      </button>
 
       <div class="nav-spacer"></div>
       <div class="nav-label">本场状态</div>
@@ -288,6 +292,10 @@ onMounted(() => {
 
       <div v-else-if="view === 'feedback'" class="single-host">
         <FeedbackPanel @back="view = 'exams'" />
+      </div>
+
+      <div v-else-if="view === 'exchange'" class="single-host">
+        <ExchangePanel />
       </div>
 
       <div v-else class="single-host">

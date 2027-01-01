@@ -221,3 +221,25 @@ export function openStatsWindow(): Promise<void> {
 export function pushStats(stats: Statistics): Promise<void> {
   return invoke("push_stats", { stats });
 }
+
+// ── P3 作业/答卷交换包（跨产品主链）──────────────────────────
+
+export function ingestExchangePackage(packageJson: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return unwrap("ingest_exchange_package", { package: packageJson });
+}
+
+export function getExchangeResult(packageId: string): Promise<Record<string, unknown>> {
+  return unwrap("get_exchange_result", { packageId });
+}
+
+export function finalizeExchangePackage(packageId: string): Promise<Record<string, unknown>> {
+  return unwrap("finalize_exchange_package", { packageId });
+}
+
+export function listExchangeOutbox(): Promise<Array<Record<string, unknown>>> {
+  return unwrap("list_exchange_outbox");
+}
+
+export function ackExchangeOutbox(eventId: string): Promise<unknown> {
+  return unwrap("ack_exchange_outbox", { eventId });
+}
