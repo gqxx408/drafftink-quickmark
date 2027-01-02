@@ -15,6 +15,9 @@ import {
   listSheets,
   listStudents,
   bindSheets,
+  autoBindSheets,
+  pickRosterFile,
+  readTextFile,
   publishPackage,
   exportQueryPackage,
   openStatsWindow,
@@ -60,6 +63,28 @@ async function loadPackages() {
     packages.value = await listPackages(props.examId);
   } catch (e) {
     error.value = String(e);
+  }
+}
+
+async function importRosterFile() {
+  const p = await pickRosterFile();
+  if (!p) return;
+  const text = await readTextFile(p);
+  rosterText.value = text;
+  await doImport();
+}
+
+async function doAutoBind() {
+  busy.value = true;
+  error.value = "";
+  try {
+    const r = await autoBindSheets(props.examId);
+    status.value = `按文件名自动绑定 ${r.bound} 张，未匹配 ${r.unmatched} 张（可在下方手动补全）`;
+    await loadStudents();
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    busy.value = false;
   }
 }
 
@@ -252,10 +277,16 @@ onMounted(() => {
       <h3>导入名册</h3>
       <p class="muted">每行一条：学号,姓名,班级（逗号可用中文逗号或 Tab）</p>
       <textarea v-model="rosterText" rows="5" placeholder="202601001,张三,六(1)班" />
-      <button :disabled="busy" @click="doImport">导入名册</button>
+      <div class="row" style="margin-top:8px">
+        <button :disabled="busy" @click="doImport">导入名册</button>
+        <button class="btn-ghost" :disabled="busy" @click="importRosterFile">选择 CSV 文件</button>
+      </div>
 
       <h3>答题卡绑定</h3>
-      <p class="muted">每张答题卡选择一个学号；统计与查询包仅包含已绑定学生。</p>
+      <p class="muted">优先按扫描文件名中的学号自动绑定（不覆盖手动绑定）；也可在下方逐张选择。</p>
+      <button class="btn-primary" style="width:auto;padding:8px 16px;margin-bottom:10px" :disabled="busy" @click="doAutoBind">
+        按文件名自动绑定
+      </button>
       <div class="card">
         <div v-for="s in sheets" :key="s.id" class="bind-row">
           <span class="mono">sheet #{{ s.id }}</span>

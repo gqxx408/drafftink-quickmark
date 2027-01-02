@@ -11,7 +11,6 @@ import {
   fetchTemplates,
   createExam,
   listExams,
-  putAnswers,
   type Template,
   type Exam,
 } from "./api";
@@ -20,6 +19,7 @@ import AlignView from "./components/AlignView.vue";
 import MarkingWorkbench from "./components/MarkingWorkbench.vue";
 import StatsPanel from "./components/StatsPanel.vue";
 import FeedbackPanel from "./components/FeedbackPanel.vue";
+import AnswerEditor from "./components/AnswerEditor.vue";
 import ExchangePanel from "./components/ExchangePanel.vue";
 import { theme, toggleTheme } from "./theme";
 
@@ -28,7 +28,7 @@ const error = ref("");
 const loading = ref(false);
 
 // 主视图
-type View = "marking" | "review" | "template" | "stats" | "publish" | "align" | "exams" | "feedback" | "exchange";
+type View = "marking" | "review" | "answers" | "template" | "stats" | "publish" | "align" | "exams" | "feedback" | "exchange";
 const view = ref<View>("exams");
 
 // 编辑器状态
@@ -62,6 +62,7 @@ let tickTimer: ReturnType<typeof setInterval> | null = null;
 const navItems = computed(() => [
   { id: "marking" as View, label: "阅卷工作台", icon: "i-mark" },
   { id: "review" as View, label: "存疑复核", icon: "i-review" },
+  { id: "answers" as View, label: "标准答案", icon: "i-check" },
   { id: "template" as View, label: "模板编辑", icon: "i-template" },
   { id: "stats" as View, label: "统计面板", icon: "i-chart" },
   { id: "publish" as View, label: "发布成绩", icon: "i-send" },
@@ -93,29 +94,6 @@ async function addExam() {
     await loadExams();
   } catch (e) {
     examError.value = String(e);
-  }
-}
-
-async function seedAnswers(e: Exam) {
-  examError.value = "";
-  try {
-    const t = await fetchTemplate(e.template_id);
-    const def = t.definition as { blocks?: Array<Record<string, unknown>> };
-    const answers: Array<{ question_no: number; q_type: string; answer?: string; full_score: number }> = [];
-    for (const b of def.blocks ?? []) {
-      if (b.type === "objective") {
-        const start = Number(b.start ?? 1);
-        for (let i = 0; i < Number(b.questions ?? 0); i++) {
-          answers.push({ question_no: start + i, q_type: "objective", answer: "A", full_score: 2 });
-        }
-      } else if (b.type === "subjective") {
-        answers.push({ question_no: Number(b.id), q_type: "subjective", full_score: Number(b.full_score ?? 10) });
-      }
-    }
-    await putAnswers(e.id, answers);
-    activeExam.value = e;
-  } catch (err) {
-    examError.value = String(err);
   }
 }
 
@@ -281,6 +259,10 @@ onMounted(() => {
         <MarkingWorkbench :exam-id="activeExam.id" :exam-name="activeExam.name" @progress="onProgress" @back="view = 'marking'" />
       </template>
 
+      <div v-else-if="view === 'answers' && activeExam" class="single-host">
+        <AnswerEditor :exam="activeExam" @saved="view = 'marking'" />
+      </div>
+
       <div v-else-if="(view === 'stats' || view === 'publish') && activeExam" class="single-host">
         <StatsPanel :exam-id="activeExam.id" :exam-name="activeExam.name" :initial-tab="view === 'publish' ? 'publish' : 'stats'"
                     @back="view = 'marking'" />
@@ -330,7 +312,7 @@ onMounted(() => {
                   <p class="muted" style="margin:4px 0 0">{{ e.subject }} · 模板 {{ e.template_id }} v{{ e.template_version }} · {{ e.status }}</p>
                 </div>
                 <div class="row">
-                  <button class="btn-ghost" @click="seedAnswers(e)">写入标准答案</button>
+                  <button class="btn-ghost" @click="openExam(e, 'answers')">设置标准答案</button>
                   <button class="btn-primary" style="width:auto;padding:8px 16px" @click="openExam(e, 'marking')">进入阅卷</button>
                   <button class="btn-ghost" @click="openExam(e, 'stats')">统计/发布</button>
                 </div>

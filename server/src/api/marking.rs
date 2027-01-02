@@ -37,6 +37,14 @@ pub struct BulkAnswers {
     pub answers: Vec<AnswerItem>,
 }
 
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct AnswerItemOut {
+    pub question_no: i32,
+    pub q_type: String,
+    pub answer: Option<String>,
+    pub full_score: f64,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Exam {
     pub id: i64,
@@ -156,6 +164,23 @@ pub async fn list_exams(
         Exam,
         r#"SELECT id, name, subject, template_id, template_version, status FROM exams ORDER BY id DESC"#
     )
+    .fetch_all(&pool)
+    .await?;
+    Ok(Json(ApiResponse::ok(rows)))
+}
+
+/// GET /api/exams/{id}/answers —— 读取已录入的标准答案，供编辑器回填
+pub async fn get_answers(
+    State(pool): State<PgPool>,
+    Path(exam_id): Path<i64>,
+) -> AppResult<Json<ApiResponse<Vec<AnswerItemOut>>>> {
+    let rows: Vec<AnswerItemOut> = sqlx::query_as(
+        r#"
+        SELECT question_no, q_type, answer, full_score::float8 AS full_score
+        FROM exam_answers WHERE exam_id = $1 ORDER BY question_no
+        "#,
+    )
+    .bind(exam_id)
     .fetch_all(&pool)
     .await?;
     Ok(Json(ApiResponse::ok(rows)))
@@ -596,7 +621,10 @@ pub async fn finalize_scores(
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/exams", get(list_exams).post(create_exam))
-        .route("/api/exams/{id}/answers", post(put_answers))
+        .route(
+            "/api/exams/{id}/answers",
+            get(get_answers).post(put_answers),
+        )
         .route("/api/exams/{id}/recognize", post(recognize))
         .route("/api/exams/{id}/uncertain", get(uncertain_queue))
         .route("/api/exams/{id}/marking/next", get(marking_next))

@@ -50,7 +50,8 @@
 单填自动判分，空填/多填/两框接近进存疑复核队列（§4.3）。
 识别用相对判据（最高格需明显压过次高格），抵抗配准残差导致的填涂度漂移。
 
-- `POST /api/exams` / `POST /api/exams/{id}/answers`：建考试、写标准答案
+- `POST /api/exams` / `GET|POST /api/exams/{id}/answers`：建考试、读取/批量写标准答案（客户端「标准答案」页逐题录入或 CSV 批量导入，题号,答案,满分）
+- `POST /api/exams/{id}/bind/auto`：按扫描图文件名中的学号自动绑定名册（不覆盖手动绑定，不做序号猜测）；名册支持原生 CSV 文件导入
 - `POST /api/exams/{id}/recognize`：选择题识别入库 `objective_answers`
 - `GET /api/exams/{id}/uncertain` / `POST /api/review/objective`：存疑复核队列与批量确认
 - `GET /api/exams/{id}/marking/next` / `POST /api/marking/subjective`：主观题预取下一张 + 给分批注（§4.4）

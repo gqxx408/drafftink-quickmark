@@ -158,9 +158,95 @@ pub struct SheetInfo {
     pub total_score: f64,
 }
 
+/// 提取字符串中所有连续数字段（长度 >= 4），用于从扫描文件名识别学号。
+fn digit_runs(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            cur.push(c);
+        } else if !cur.is_empty() {
+            if cur.len() >= 4 {
+                out.push(std::mem::take(&mut cur));
+            } else {
+                cur.clear();
+            }
+        }
+    }
+    if cur.len() >= 4 {
+        out.push(cur);
+    }
+    out
+}
+
+/// POST /api/exams/{id}/bind/auto —— 按扫描图文件名中的学号自动绑定名册。
+/// 只绑定当前未绑定的答题卡，不覆盖老师手动绑定；不做按序号猜测，避免错绑。
+pub async fn auto_bind_sheets(
+    State(pool): State<PgPool>,
+    Path(exam_id): Path<i64>,
+) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
+    let students: Vec<(i64, String)> =
+        sqlx::query_as("SELECT id, student_no FROM students WHERE active = TRUE")
+            .fetch_all(&pool)
+            .await?;
+    let sheets: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id, image_path FROM answer_sheets WHERE exam_id = $1 AND student_id IS NULL ORDER BY id",
+    )
+    .bind(exam_id)
+    .fetch_all(&pool)
+    .await?;
+
+    let mut tx = pool.begin().await?;
+    let mut bound = 0usize;
+    let mut unmatched = Vec::new();
+    for (sheet_id, image_path) in sheets {
+        let stem = std::path::Path::new(&image_path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        let runs = digit_runs(stem);
+        // 优先精确匹配数字段；其次匹配长度 >= 6 的学号作为子串
+        let matched = students.iter().find(|(_, no)| runs.iter().any(|r| r == no))
+            .or_else(|| {
+                students.iter().find(|(_, no)| {
+                    no.len() >= 6 && (stem.contains(no.as_str()) || runs.iter().any(|r| r.ends_with(no)))
+                })
+            });
+        if let Some((sid, _)) = matched {
+            sqlx::query("UPDATE answer_sheets SET student_id = $1 WHERE id = $2")
+                .bind(sid)
+                .bind(sheet_id)
+                .execute(&mut *tx)
+                .await?;
+            bound += 1;
+        } else {
+            unmatched.push(sheet_id);
+        }
+    }
+    tx.commit().await?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "bound": bound,
+        "unmatched": unmatched.len(),
+        "unmatched_sheet_ids": unmatched,
+    }))))
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/students", get(list_students).post(import_roster))
         .route("/api/exams/{id}/bind", post(bind_sheets))
+        .route("/api/exams/{id}/bind/auto", post(auto_bind_sheets))
         .route("/api/exams/{id}/sheets", get(list_sheets))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::digit_runs;
+
+    #[test]
+    fn extracts_student_no_from_common_scan_names() {
+        assert_eq!(digit_runs("202601001_1"), vec!["202601001"]);
+        assert_eq!(digit_runs("六(1)班-202601002-第03题"), vec!["202601002"]);
+        assert_eq!(digit_runs("sheet_001.png"), Vec::<String>::new());
+    }
 }

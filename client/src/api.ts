@@ -265,3 +265,30 @@ export function listImagesInFolder(folder: string): Promise<string[]> {
 export function exportQueryPackage(sourcePath: string, defaultName: string): Promise<string | null> {
   return invoke<string | null>("export_query_package", { sourcePath, defaultName });
 }
+
+/** 原生选择 CSV / 文本名册文件；取消返回 null */
+export function pickRosterFile(): Promise<string | null> {
+  return invoke<string | null>("pick_roster_file");
+}
+
+/** 读取文本文件内容（UTF-8） */
+export function readTextFile(path: string): Promise<string> {
+  return invoke<string>("read_text_file", { path });
+}
+
+// ── 标准答案与自动绑定 ───────────────────────────────────────
+
+export interface AnswerItemOut {
+  question_no: number;
+  q_type: string;
+  answer: string | null;
+  full_score: number;
+}
+
+export function getExamAnswers(examId: number): Promise<AnswerItemOut[]> {
+  return unwrap<AnswerItemOut[]>("get_exam_answers", { id: examId });
+}
+
+export function autoBindSheets(examId: number): Promise<{ bound: number; unmatched: number; unmatched_sheet_ids: number[] }> {
+  return unwrap("auto_bind_sheets", { id: examId });
+}

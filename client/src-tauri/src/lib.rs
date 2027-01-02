@@ -283,6 +283,28 @@ async fn publish_package(id: i64, payload: serde_json::Value) -> Result<ApiEnvel
     call_api(reqwest::Method::POST, &format!("/api/exams/{id}/publish"), Some(&payload)).await
 }
 
+/// GET /api/exams/{id}/answers —— 读取标准答案
+#[tauri::command]
+async fn get_exam_answers(id: i64) -> Result<ApiEnvelope<Vec<serde_json::Value>>, String> {
+    call_api(
+        reqwest::Method::GET,
+        &format!("/api/exams/{id}/answers"),
+        None,
+    )
+    .await
+}
+
+/// POST /api/exams/{id}/bind/auto —— 按文件名自动绑定学生
+#[tauri::command]
+async fn auto_bind_sheets(id: i64) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(
+        reqwest::Method::POST,
+        &format!("/api/exams/{id}/bind/auto"),
+        None,
+    )
+    .await
+}
+
 /// GET /api/exams/{id}/packages —— 发布记录
 #[tauri::command]
 async fn list_packages(id: i64) -> Result<ApiEnvelope<Vec<serde_json::Value>>, String> {
@@ -413,6 +435,28 @@ async fn pick_template_image(app: tauri::AppHandle) -> Result<Option<String>, St
     }
 }
 
+/// 原生选择名册 CSV / 文本文件
+#[tauri::command]
+async fn pick_roster_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    match app
+        .dialog()
+        .file()
+        .set_title("选择学生名册 CSV")
+        .add_filter("CSV / 文本", &["csv", "txt"])
+        .blocking_pick_file()
+    {
+        Some(p) => Ok(Some(path_to_string(p)?)),
+        None => Ok(None),
+    }
+}
+
+/// 读取本地 UTF-8 文本（名册 CSV）
+#[tauri::command]
+async fn read_text_file(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| format!("读取文件失败 {path}: {e}"))
+}
+
 /// 列出目录中的扫描图（按文件名排序），供配准页直接展示
 #[tauri::command]
 async fn list_images_in_folder(folder: String) -> Result<Vec<String>, String> {
@@ -505,8 +549,12 @@ pub fn run() {
             ack_exchange_outbox,
             pick_scan_folder,
             pick_template_image,
+            pick_roster_file,
+            read_text_file,
             list_images_in_folder,
             export_query_package,
+            get_exam_answers,
+            auto_bind_sheets,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
