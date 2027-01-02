@@ -181,3 +181,65 @@ fn m2_acceptance_50_skewed_sheets() {
     // 角点平均偏差应 < 2% 画布（宽松但能挡住系统性错误）
     assert!(corner_avg < 0.02, "角点偏差 {corner_avg:.4} 过大");
 }
+
+/// 拟真扫描退化回归：孤立噪点 + 中央密集文字。
+/// 验证增强后的四角检测不会被中央文字或噪点拉偏（§4.2.4 鲁棒性）。
+#[test]
+fn realistic_degraded_scan_still_aligns() {
+    let (mut img, truth, _marks) = synthetic_sheet(3);
+    let gray = img.as_mut_luma8().unwrap();
+    // 中央密集填涂/文字：若不做边缘带约束会污染凸包
+    for y in 150..250 {
+        for x in 200..400 {
+            if (x + y) % 7 < 3 {
+                gray.put_pixel(x, y, Luma([20]));
+            }
+        }
+    }
+    // 随机孤立噪点（3×3 内无邻居，应被 is_structured_dark 过滤）
+    for i in 0..400u32 {
+        let x = (i * 97 + 13) % SRC_W;
+        let y = (i * 53 + 7) % SRC_H;
+        gray.put_pixel(x, y, Luma([0]));
+    }
+    let (outcome, _) = align_one(&img, &test_definition(), None).unwrap();
+    assert_eq!(outcome.align_status, "ok", "退化扫描应仍能自动定位外框");
+    for (got, expect) in outcome.corners.iter().zip(truth.iter()) {
+        let dx = (got.x - expect[0]).abs();
+        let dy = (got.y - expect[1]).abs();
+        assert!(dx < 0.04 && dy < 0.04, "角点偏差过大: got {got:?}, expect {expect:?}");
+    }
+}
+
+/// 无外框扫描：应标记 fallback 而不是给出错误配准，交由老师拖动四角校正。
+#[test]
+fn frameless_scan_falls_back_for_manual_correction() {
+    let mut gray = GrayImage::from_pixel(SRC_W, SRC_H, Luma([255]));
+    for y in 120..280 {
+        for x in 100..500 {
+            if y % 12 < 3 && x % 30 < 20 {
+                gray.put_pixel(x, y, Luma([30]));
+            }
+        }
+    }
+    let img = DynamicImage::ImageLuma8(gray);
+    let (outcome, _) = align_one(&img, &test_definition(), None).unwrap();
+    assert_eq!(outcome.align_status, "fallback");
+    assert!(outcome.error.is_some());
+}
+
+/// 人工拖动四角先验：即使无外框也能按校正参数正常配准（§4.2.4）。
+#[test]
+fn manual_corner_prior_rescues_frameless_scan() {
+    use quickmark_server::image::corners::Point;
+    let img = DynamicImage::ImageLuma8(GrayImage::from_pixel(SRC_W, SRC_H, Luma([255])));
+    let prior = [
+        Point::new(0.08, 0.06),
+        Point::new(0.92, 0.06),
+        Point::new(0.95, 0.94),
+        Point::new(0.05, 0.94),
+    ];
+    let (outcome, aligned) = align_one(&img, &test_definition(), Some(&prior)).unwrap();
+    assert_eq!(outcome.align_status, "ok");
+    assert_eq!(aligned.dimensions(), (300, 200));
+}

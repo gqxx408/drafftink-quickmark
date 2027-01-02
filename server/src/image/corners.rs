@@ -1,6 +1,7 @@
 //! 四角定位（文档 §4.2.1 步骤 3 / §4.2.2 方法 A）。
-//! 针对「标准矩形答题卡，有外框/定位黑块」：二值图取深色像素凸包，
-//! 再用「最长对角 + 两侧最远点」求四边形，最后统一为左上/右上/右下/左下顺序。
+//! 针对「标准矩形答题卡，有外框/定位黑块」：
+//! 去孤立噪点 → 优先取边缘带深色像素（避开中央文字/表格） → 凸包求四边形 → 几何合理性校验。
+//! 失败时返回明确错误，交由上层走四角人工校正兜底（§4.2.4）。
 
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +31,7 @@ impl Point {
 pub enum DetectError {
     TooFewDarkPixels,
     DegenerateHull,
+    ImplausibleFrame,
 }
 
 impl std::error::Error for DetectError {}
@@ -39,6 +41,7 @@ impl std::fmt::Display for DetectError {
         match self {
             DetectError::TooFewDarkPixels => write!(f, "深色像素过少，无法定位外框"),
             DetectError::DegenerateHull => write!(f, "外框凸包退化，无法确定四角"),
+            DetectError::ImplausibleFrame => write!(f, "外框几何不合理，请拖动四角校正"),
         }
     }
 }
@@ -197,25 +200,100 @@ fn order_corners(mut quad: [Point; 4]) -> [Point; 4] {
     quad
 }
 
-/// 检测答题卡外框四角。深色像素过少时返回错误（交由上层走人工校正）。
-pub fn detect_four_corners(binary: &Binary, sample_step: u32) -> Result<[Point; 4], DetectError> {
+/// 判定深色像素是否属于「有邻域延续的线条」：孤立噪点（3×3 内无其他深色像素）
+/// 直接丢弃，避免扫描颗粒/阴影斑点把凸包拉偏；1px 细边框沿线仍有邻居，会被保留。
+fn is_structured_dark(binary: &Binary, x: u32, y: u32) -> bool {
     let (w, h) = (binary.width(), binary.height());
-    let step = sample_step.max(1);
-    let mut pts = Vec::new();
-    for y in (0..h).step_by(step as usize) {
-        for x in (0..w).step_by(step as usize) {
-            if binary.get_pixel(x, y)[0] > 127 {
-                pts.push(Point::new(x as f64, y as f64));
+    let x0 = x.saturating_sub(1);
+    let y0 = y.saturating_sub(1);
+    let x1 = (x + 1).min(w - 1);
+    let y1 = (y + 1).min(h - 1);
+    for ny in y0..=y1 {
+        for nx in x0..=x1 {
+            if (nx != x || ny != y) && binary.get_pixel(nx, ny)[0] > 127 {
+                return true;
             }
         }
     }
+    false
+}
+
+/// 四边形合理性校验：面积占比、四角分布、边长。
+/// 真实扫描的阴影/桌面边缘常导致「凸包很大但根本不是答题卡」的误判，
+/// 这里宁可判失败走人工拖动校正，也不给出错误配准（§4.2.4）。
+fn validate_quad(quad: &[Point; 4], w: u32, h: u32) -> Result<(), DetectError> {
+    let area = (0..4)
+        .map(|i| {
+            let p = quad[i];
+            let q = quad[(i + 1) % 4];
+            p.x * q.y - q.x * p.y
+        })
+        .sum::<f64>()
+        .abs()
+        / 2.0;
+    let ratio = area / (w as f64 * h as f64);
+    if !(0.20..=0.99).contains(&ratio) {
+        return Err(DetectError::ImplausibleFrame);
+    }
+    // 外框必须基本包裹整页：若只覆盖中央一小块（如纯文字区），应判失败走人工校正
+    let xs: Vec<f64> = quad.iter().map(|p| p.x).collect();
+    let ys: Vec<f64> = quad.iter().map(|p| p.y).collect();
+    let span_x = (xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max)
+        - xs.iter().cloned().fold(f64::INFINITY, f64::min)) / w as f64;
+    let span_y = (ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max)
+        - ys.iter().cloned().fold(f64::INFINITY, f64::min)) / h as f64;
+    if span_x < 0.55 || span_y < 0.55 {
+        return Err(DetectError::ImplausibleFrame);
+    }
+    let min_side = w.min(h) as f64 * 0.15;
+    for i in 0..4 {
+        if quad[i].dist2(quad[(i + 1) % 4]).sqrt() < min_side {
+            return Err(DetectError::ImplausibleFrame);
+        }
+    }
+    // 四角应分别落在质心的四个象限（允许轻微旋转）
+    let cx = quad.iter().map(|p| p.x).sum::<f64>() / 4.0;
+    let cy = quad.iter().map(|p| p.y).sum::<f64>() / 4.0;
+    let mut quadrants = std::collections::HashSet::new();
+    for p in quad {
+        quadrants.insert((p.x >= cx, p.y >= cy));
+    }
+    if quadrants.len() != 4 {
+        return Err(DetectError::ImplausibleFrame);
+    }
+    Ok(())
+}
+
+/// 检测答题卡外框四角。深色像素过少或几何不合理时返回错误（交由上层走人工校正）。
+pub fn detect_four_corners(binary: &Binary, sample_step: u32) -> Result<[Point; 4], DetectError> {
+    let (w, h) = (binary.width(), binary.height());
+    let step = sample_step.max(1);
+    // 边缘带：答题卡外框通常靠近图像边缘；限定此带可排除中央文字与表格线
+    let margin = (w.min(h) as f64 * 0.28).round() as u32;
+    let mut band = Vec::new();
+    let mut all = Vec::new();
+    for y in (0..h).step_by(step as usize) {
+        for x in (0..w).step_by(step as usize) {
+            if binary.get_pixel(x, y)[0] > 127 && is_structured_dark(binary, x, y) {
+                let p = Point::new(x as f64, y as f64);
+                all.push(p);
+                if x < margin || x + margin > w || y < margin || y + margin > h {
+                    band.push(p);
+                }
+            }
+        }
+    }
+    // 带内候选足够则只用带内（抗中央干扰）；否则退回全图（兼容外框缩进较深的版式）
+    let pts = if band.len() >= 12 { &band } else { &all };
     if pts.len() < 12 {
         return Err(DetectError::TooFewDarkPixels);
     }
-    let hull = convex_hull(&pts);
+    let hull = convex_hull(pts);
     let simplified = simplify_collinear(&hull, 2.0);
     let quad = quadrilateral_from_hull(&simplified)?;
-    Ok(order_corners(quad))
+    let quad = order_corners(quad);
+    validate_quad(&quad, w, h)?;
+    Ok(quad)
 }
 
 #[cfg(test)]

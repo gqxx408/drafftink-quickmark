@@ -55,7 +55,7 @@ pub struct Exam {
     pub status: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct UncertainItem {
     pub sheet_id: i64,
     pub question_no: i32,
@@ -167,6 +167,30 @@ pub async fn list_exams(
     .fetch_all(&pool)
     .await?;
     Ok(Json(ApiResponse::ok(rows)))
+}
+
+/// 从 objective 区块灰度图裁出某题的选项行（含上下 1/8 行余量）。
+/// 返回 None 表示越界；调用方把结果保存为复核图。
+pub fn question_row_crop(
+    block: &image::GrayImage,
+    question_no: i32,
+    start: i32,
+    questions: usize,
+) -> Option<image::GrayImage> {
+    if questions == 0 || question_no < start || question_no >= start + questions as i32 {
+        return None;
+    }
+    let row = (question_no - start) as u32;
+    let row_h = block.height() / questions as u32;
+    if row_h == 0 {
+        return None;
+    }
+    let y0 = row.saturating_mul(row_h).saturating_sub(row_h / 8);
+    let y1 = ((row + 1) * row_h + row_h / 8).min(block.height());
+    if y1 <= y0 {
+        return None;
+    }
+    Some(image::imageops::crop_imm(block, 0, y0, block.width(), y1 - y0).to_image())
 }
 
 /// GET /api/exams/{id}/answers —— 读取已录入的标准答案，供编辑器回填
@@ -295,6 +319,10 @@ pub async fn recognize(
 
     let mut recognized = 0usize;
     let mut uncertain_count = 0usize;
+    let review_dir = std::path::Path::new("data/review");
+    if std::fs::create_dir_all(review_dir).is_err() {
+        tracing::warn!("无法创建复核裁剪图目录 {:?}", review_dir);
+    }
 
     for (sheet_id, _sheet_path) in &sheets {
         for (idx, _, options, start, questions) in &objective_blocks {
@@ -336,12 +364,22 @@ pub async fn recognize(
                     }
                     _ => None,
                 };
+                // 存疑项：从 objective 区块图按题行裁出「该题全部选项」供复核页直观查看
+                let review_image = if a.uncertain {
+                    question_row_crop(&img, a.question_no, *start, *questions).and_then(|crop| {
+                        let p = review_dir.join(format!("s{}_q{}.png", sheet_id, a.question_no));
+                        crop.save(&p).ok().map(|()| p.to_string_lossy().into_owned())
+                    })
+                } else {
+                    None
+                };
                 sqlx::query(
                     r#"
-                    INSERT INTO objective_answers (sheet_id, question_no, detected, uncertain, score)
-                    VALUES ($1, $2, $3, $4, $5)
+                    INSERT INTO objective_answers (sheet_id, question_no, detected, uncertain, score, review_image_path)
+                    VALUES ($1, $2, $3, $4, $5, $6)
                     ON CONFLICT (sheet_id, question_no)
-                    DO UPDATE SET detected = EXCLUDED.detected, uncertain = EXCLUDED.uncertain, score = EXCLUDED.score
+                    DO UPDATE SET detected = EXCLUDED.detected, uncertain = EXCLUDED.uncertain,
+                                  score = EXCLUDED.score, review_image_path = EXCLUDED.review_image_path
                     "#,
                 )
                 .bind(sheet_id)
@@ -349,9 +387,9 @@ pub async fn recognize(
                 .bind(&a.detected)
                 .bind(a.uncertain)
                 .bind(score)
+                .bind(&review_image)
                 .execute(&pool)
                 .await?;
-                // 复核页按 detected + 选择题区块图人工确认（§4.3）
                 recognized += 1;
                 if a.uncertain {
                     uncertain_count += 1;
@@ -375,22 +413,21 @@ pub async fn uncertain_queue(
 ) -> AppResult<Json<ApiResponse<Vec<UncertainItem>>>> {
     let size = page.size.clamp(1, 200);
     let offset = (page.page - 1).max(0) * size;
-    let rows = sqlx::query_as!(
-        UncertainItem,
+    let rows: Vec<UncertainItem> = sqlx::query_as(
         r#"
         SELECT o.sheet_id, o.question_no, o.detected,
-               COALESCE(sb.image_path, a.image_path) AS image_path
+               COALESCE(o.review_image_path, sb.image_path, a.image_path) AS image_path
         FROM objective_answers o
         JOIN answer_sheets a ON a.id = o.sheet_id
-        LEFT JOIN sheet_blocks sb ON sb.sheet_id = o.sheet_id AND sb.question_no = o.question_no
+        LEFT JOIN sheet_blocks sb ON sb.sheet_id = o.sheet_id AND sb.block_type = 'objective'
         WHERE a.exam_id = $1 AND o.uncertain = TRUE AND o.confirmed IS NULL
         ORDER BY o.sheet_id, o.question_no
         LIMIT $2 OFFSET $3
         "#,
-        exam_id,
-        size,
-        offset,
     )
+    .bind(exam_id)
+    .bind(size)
+    .bind(offset)
     .fetch_all(&pool)
     .await?;
     Ok(Json(ApiResponse::ok(rows)))
@@ -631,4 +668,21 @@ pub fn router() -> Router<AppState> {
         .route("/api/exams/{id}/finalize", post(finalize_scores))
         .route("/api/review/objective", post(review_objective))
         .route("/api/marking/subjective", post(submit_subjective))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::question_row_crop;
+    use image::{GrayImage, Luma};
+
+    #[test]
+    fn crops_requested_question_row_with_margin() {
+        // 4 题 × 40px 高，第 3 题（题号 13，start=11）应落在 y=80..120 附近
+        let img = GrayImage::from_pixel(200, 160, Luma([255]));
+        let crop = question_row_crop(&img, 13, 11, 4).unwrap();
+        assert_eq!(crop.width(), 200);
+        assert!(crop.height() >= 40 && crop.height() <= 50, "h={}", crop.height());
+        assert!(question_row_crop(&img, 10, 11, 4).is_none());
+        assert!(question_row_crop(&img, 15, 11, 4).is_none());
+    }
 }

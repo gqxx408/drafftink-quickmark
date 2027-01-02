@@ -4,6 +4,7 @@
  * 接真实后端：marking_next / submit_subjective / uncertain_queue / review_objective / finalize_exam。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import {
   finalizeExam,
   markingNext,
@@ -65,6 +66,15 @@ const ringOffset = computed(() => {
   if (!s || s.total_count === 0) return ringDash;
   return ringDash * (1 - s.marked_count / s.total_count);
 });
+
+/** 复核图：逐题选项行裁剪图（无裁剪图时回退整张扫描图） */
+function reviewImageSrc(path: string | null): string {
+  if (!path) return "";
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    return convertFileSrc(path);
+  }
+  return path;
+}
 
 const helpRows = [
   { keys: ["0", "~", "9"], d: "直接打分（连按 1、2 = 12 分）" },
@@ -467,16 +477,20 @@ defineExpose({ toggleHelp: () => (helpOpen.value = !helpOpen.value) });
           <span>仅复核识别置信度不足的填涂，不做全量复核</span>
         </div>
         <div class="review-list">
-          <div v-for="(u, i) in uncertainty" :key="`${u.sheet_id}-${u.question_no}`" class="review-row" :class="{ focused: i === 0 }">
-            <span class="r-no">{{ i + 1 }}</span>
-            <span class="r-name">#{{ u.sheet_id }}</span>
-            <span class="r-q">第 {{ u.question_no }} 题</span>
-            <span class="r-detected">识别 <b>{{ u.detected ?? '空' }}</b></span>
-            <span class="r-opts">
-              <button v-for="o in ['A','B','C','D']" :key="o" :class="{ sel: reviewChoice[`${u.sheet_id}-${u.question_no}`] === o }"
-                      @click="reviewChoice[`${u.sheet_id}-${u.question_no}`] = o">{{ o }}</button>
-            </span>
-            <button class="btn-ghost" style="flex:none" :disabled="busy" @click="confirmOne(u)">确认</button>
+          <div v-for="(u, i) in uncertainty" :key="`${u.sheet_id}-${u.question_no}`" class="review-card" :class="{ focused: i === 0 }">
+            <div class="review-row">
+              <span class="r-no">{{ i + 1 }}</span>
+              <span class="r-name">#{{ u.sheet_id }}</span>
+              <span class="r-q">第 {{ u.question_no }} 题</span>
+              <span class="r-detected">识别 <b>{{ u.detected ?? '空' }}</b></span>
+              <span class="r-opts">
+                <button v-for="o in ['A','B','C','D']" :key="o" :class="{ sel: reviewChoice[`${u.sheet_id}-${u.question_no}`] === o }"
+                        @click="reviewChoice[`${u.sheet_id}-${u.question_no}`] = o">{{ o }}</button>
+              </span>
+              <button class="btn-ghost" style="flex:none" :disabled="busy" @click="confirmOne(u)">确认</button>
+            </div>
+            <img v-if="reviewImageSrc(u.image_path)" :src="reviewImageSrc(u.image_path)"
+                 :alt="`第 ${u.question_no} 题填涂行`" class="review-crop" />
           </div>
           <p v-if="!uncertainty.length" class="muted">暂无存疑项。可点击「重新识别」生成。</p>
         </div>
@@ -586,9 +600,11 @@ defineExpose({ toggleHelp: () => (helpOpen.value = !helpOpen.value) });
 .view-tabs button.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 
 /* 存疑复核 */
-.review-list { display: grid; gap: 6px; }
-.review-row { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border: 1px solid var(--line-soft); border-radius: 9px; background: var(--bg-3); font-size: 12.5px; }
-.review-row.focused { border-color: var(--warn); }
+.review-list { display: grid; gap: 8px; }
+.review-card { padding: 10px 14px; border: 1px solid var(--line-soft); border-radius: 9px; background: var(--bg-3); font-size: 12.5px; }
+.review-card.focused { border-color: var(--warn); }
+.review-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.review-crop { display: block; max-width: 100%; max-height: 180px; margin-top: 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); object-fit: contain; }
 .r-no { font: 600 12px var(--mono); color: var(--text-3); width: 28px; }
 .r-name { font-weight: 600; width: 60px; }
 .r-q { color: var(--text-2); width: 80px; }

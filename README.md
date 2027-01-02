@@ -40,7 +40,8 @@
 
 - `POST /api/align`：`{ template_id, image_paths, corner_prior?, exam_id?, output_dir? }`
   - 长任务走 `spawn_blocking`，内部 rayon 并行；单次上限 200 张。
-  - 配准失败标记 `fallback`，返回归一化四角供前端拖动校正；校正参数可作为同批次 `corner_prior` 先验（§4.2.4）。
+  - 四角检测：去孤立噪点 → 优先边缘带深色像素 → 凸包求四边形 → 几何合理性校验（面积占比/页面覆盖/四象限/边长），抗阴影与中央文字干扰。
+  - 配准失败标记 `fallback`；客户端在扫描图上**拖动 4 个角点**校正（同时支持微调），校正参数作为整批 `corner_prior` 先验（§4.2.4）。
   - 传 `exam_id` 时结果落 `answer_sheets` / `sheet_blocks`（含配准矩阵与 bbox）。
 - 验收测试：`cargo test --release -p quickmark-server --test align_accuracy`，50 张合成歪斜图验证切块命中率 ≥ 98%。
 
@@ -53,7 +54,7 @@
 - `POST /api/exams` / `GET|POST /api/exams/{id}/answers`：建考试、读取/批量写标准答案（客户端「标准答案」页逐题录入或 CSV 批量导入，题号,答案,满分）
 - `POST /api/exams/{id}/bind/auto`：按扫描图文件名中的学号自动绑定名册（不覆盖手动绑定，不做序号猜测）；名册支持原生 CSV 文件导入
 - `POST /api/exams/{id}/recognize`：选择题识别入库 `objective_answers`
-- `GET /api/exams/{id}/uncertain` / `POST /api/review/objective`：存疑复核队列与批量确认
+- `GET /api/exams/{id}/uncertain` / `POST /api/review/objective`：存疑复核队列与批量确认；存疑项自动裁出该题选项行 PNG（`review_image_path`）供复核页直观判读
 - `GET /api/exams/{id}/marking/next` / `POST /api/marking/subjective`：主观题预取下一张 + 给分批注（§4.4）
 - `POST /api/exams/{id}/finalize`：按 sheet 汇总总分（相关子查询，避免两张明细表笛卡尔积重复计分）
 

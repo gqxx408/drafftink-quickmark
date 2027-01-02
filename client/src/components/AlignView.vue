@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /**
- * 批量配准视图（技术文档 §4.2 / §4.2.4）。
- * 原生目录选择 → 自动列出扫描图 → 一键配准与切区块；失败可设四角先验。
+ * 批量配准视图（技术文档 §4.2 / §4.2.4 四角人工校正兜底）。
+ * 原生目录选择 → 自动列图 → 图上拖动四角校正 → 以校正参数配准整批。
  */
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import ThemeToggle from "./ThemeToggle.vue";
 import {
   alignScans,
@@ -34,6 +35,21 @@ const prior = ref<Corner[]>([
   { x: 0.95, y: 0.95 },
   { x: 0.05, y: 0.95 },
 ]);
+const previewPath = ref("");
+const dragging = ref<number | null>(null);
+const previewBox = ref<HTMLDivElement | null>(null);
+
+const previewSrc = computed(() => {
+  const p = previewPath.value;
+  if (!p) return "";
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    return convertFileSrc(p);
+  }
+  return p;
+});
+const polygonPoints = computed(() =>
+  prior.value.map((p) => `${(p.x * 100).toFixed(2)},${(p.y * 100).toFixed(2)}`).join(" "),
+);
 
 async function chooseFolder() {
   error.value = "";
@@ -43,7 +59,9 @@ async function chooseFolder() {
   folder.value = picked;
   try {
     imagePaths.value = await listImagesInFolder(picked);
+    previewPath.value = imagePaths.value[0] ?? "";
     status.value = `已从目录读取 ${imagePaths.value.length} 张扫描图`;
+    if (previewPath.value) await detectCorners();
   } catch (e) {
     error.value = String(e);
   }
@@ -53,11 +71,79 @@ function addManualPath() {
   const p = manualPath.value.trim();
   if (!p) return;
   if (!imagePaths.value.includes(p)) imagePaths.value.push(p);
+  if (!previewPath.value) previewPath.value = p;
   manualPath.value = "";
 }
 
 function removePath(i: number) {
   imagePaths.value.splice(i, 1);
+  if (previewPath.value === imagePaths.value[i]) {
+    previewPath.value = imagePaths.value[0] ?? "";
+  }
+}
+
+async function selectPreview(p: string) {
+  previewPath.value = p;
+  await detectCorners();
+}
+
+/** 自动检测所选预览图的四角，结果回填到可拖动手柄 */
+async function detectCorners() {
+  if (!previewPath.value || templateId.value === null) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    const r = await alignScans({
+      template_id: templateId.value,
+      image_paths: [previewPath.value],
+    });
+    const s = r.sheets[0];
+    if (s && s.corners.length === 4) {
+      prior.value = s.corners.map((c) => ({ x: c.x, y: c.y }));
+      showPrior.value = true;
+      status.value = s.align_status === "ok"
+        ? "已自动检测四角，可在下方拖动微调后配准整批"
+        : "自动检测失败，请拖动四角对齐答题卡外框";
+    }
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+function relPos(e: PointerEvent): Corner {
+  const el = previewBox.value;
+  if (!el) return { x: 0, y: 0 };
+  const r = el.getBoundingClientRect();
+  return {
+    x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
+    y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)),
+  };
+}
+
+function startDrag(i: number, e: PointerEvent) {
+  dragging.value = i;
+  showPrior.value = true;
+  previewBox.value?.setPointerCapture(e.pointerId);
+  e.preventDefault();
+}
+
+function onDrag(e: PointerEvent) {
+  if (dragging.value === null) return;
+  prior.value[dragging.value] = relPos(e);
+}
+
+function endDrag(e: PointerEvent) {
+  if (dragging.value === null) return;
+  dragging.value = null;
+  try { previewBox.value?.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+}
+
+function nudge(index: number, axis: "x" | "y", delta: number) {
+  const p = prior.value[index];
+  p[axis] = Math.min(1, Math.max(0, Number((p[axis] + delta).toFixed(3))));
+  showPrior.value = true;
 }
 
 async function run() {
@@ -85,17 +171,12 @@ async function run() {
     busy.value = false;
   }
 }
-
-function nudge(index: number, axis: "x" | "y", delta: number) {
-  const p = prior.value[index];
-  p[axis] = Math.min(1, Math.max(0, Number((p[axis] + delta).toFixed(3))));
-}
 </script>
 
 <template>
   <div class="view-card">
     <div class="view-head">
-      <h2>批量配准 · 自动切区块</h2>
+      <h2>批量配准 · 四角校正</h2>
       <span>预处理 → 四角定位 → 透视拉正 → 按模板相对坐标切块</span>
     </div>
 
@@ -113,7 +194,7 @@ function nudge(index: number, axis: "x" | "y", delta: number) {
       </button>
       <label class="check">
         <input v-model="showPrior" type="checkbox" />
-        使用人工校正四角（同批次先验）
+        使用四角校正参数（同批次先验）
       </label>
     </div>
 
@@ -132,27 +213,57 @@ function nudge(index: number, axis: "x" | "y", delta: number) {
     <div class="image-list">
       <div v-for="(p, i) in imagePaths" :key="p" class="image-row">
         <span class="mono idx">{{ String(i + 1).padStart(2, "0") }}</span>
-        <span class="mono path">{{ p }}</span>
+        <span class="mono path" @click="selectPreview(p)" title="点击预览并检测四角">{{ p }}</span>
+        <button class="btn-ghost" style="flex:none" @click="selectPreview(p)">校正</button>
         <button class="btn-ghost" style="flex:none" @click="removePath(i)">移除</button>
       </div>
       <p v-if="!imagePaths.length" class="muted">点击「选择扫描图目录」批量导入，或手动添加单张路径。</p>
     </div>
 
-    <div v-if="showPrior" class="corner-editor">
-      <div class="section-title">四角校正（0~1 相对坐标，同批次先验，§4.2.4）</div>
-      <div v-for="(p, i) in prior" :key="i" class="corner-row">
-        <span class="mono">{{ ["左上", "右上", "右下", "左下"][i] }}</span>
-        <button @click="nudge(i, 'x', -0.01)">x−</button>
-        <button @click="nudge(i, 'x', 0.01)">x+</button>
-        <button @click="nudge(i, 'y', -0.01)">y−</button>
-        <button @click="nudge(i, 'y', 0.01)">y+</button>
-        <span class="mono">{{ p.x.toFixed(2) }}, {{ p.y.toFixed(2) }}</span>
+    <!-- 图上拖动四角校正（§4.2.4） -->
+    <div v-if="previewSrc" class="corner-panel">
+      <div class="corner-head">
+        <div class="section-title">四角校正 <span class="hint-inline">拖动 4 个圆点对齐答题卡外框，参数作为整批先验</span></div>
+        <button class="btn-ghost" style="flex:none" :disabled="busy" @click="detectCorners">重新自动检测</button>
+      </div>
+      <div class="preview-wrap">
+        <div
+          ref="previewBox"
+          class="preview-box"
+          @pointermove="onDrag"
+          @pointerup="endDrag"
+        >
+          <img :src="previewSrc" alt="扫描图预览" draggable="false" />
+          <svg class="corner-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
+            <polygon :points="polygonPoints" />
+          </svg>
+          <div
+            v-for="(p, i) in prior"
+            :key="i"
+            class="handle"
+            :class="{ dragging: dragging === i }"
+            :style="{ left: (p.x * 100) + '%', top: (p.y * 100) + '%' }"
+            @pointerdown.stop="startDrag(i, $event)"
+          >
+            <span>{{ ["TL", "TR", "BR", "BL"][i] }}</span>
+          </div>
+        </div>
+        <div class="corner-values">
+          <div v-for="(p, i) in prior" :key="i" class="corner-row">
+            <span class="mono">{{ ["左上", "右上", "右下", "左下"][i] }}</span>
+            <button @click="nudge(i, 'x', -0.005)">x−</button>
+            <button @click="nudge(i, 'x', 0.005)">x+</button>
+            <button @click="nudge(i, 'y', -0.005)">y−</button>
+            <button @click="nudge(i, 'y', 0.005)">y+</button>
+            <span class="mono">{{ p.x.toFixed(3) }}, {{ p.y.toFixed(3) }}</span>
+          </div>
+        </div>
       </div>
     </div>
 
     <div class="submit-bar">
       <button class="btn-primary" style="width:auto;padding:11px 28px" :disabled="busy || !imagePaths.length" @click="run">
-        {{ busy ? "配准中…" : "开始配准" }}
+        {{ busy ? "配准中…" : "开始配准整批" }}
       </button>
       <button class="btn-ghost" style="flex:none" @click="emit('back')">返回</button>
     </div>
@@ -187,13 +298,25 @@ select, input { background: var(--bg-3); color: var(--text); border: 1px solid v
 .list-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .manual-add { display: flex; gap: 6px; }
 .manual-add input { min-width: 260px; font-size: 12px; }
-.image-list { display: grid; gap: 4px; max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 14px; }
-.image-row { display: flex; align-items: center; gap: 10px; padding: 5px 8px; border-radius: 6px; background: var(--bg-3); font-size: 12px; }
+.image-list { display: grid; gap: 4px; max-height: 210px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 14px; }
+.image-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; background: var(--bg-3); font-size: 12px; }
 .image-row .idx { color: var(--text-3); width: 24px; }
-.image-row .path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.corner-editor { padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-3); margin-bottom: 14px; }
-.corner-row { display: flex; gap: 8px; align-items: center; font-size: 12px; margin-top: 6px; }
-.corner-row button { padding: 3px 9px; font-size: 12px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 6px; }
+.image-row .path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.image-row .path:hover { color: var(--accent); }
+.corner-panel { padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-3); margin-bottom: 14px; }
+.corner-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.preview-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 16px; align-items: start; }
+.preview-box { position: relative; width: 100%; max-height: 48vh; aspect-ratio: 2480 / 3508; margin: 0 auto; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; touch-action: none; user-select: none; }
+.preview-box img { width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
+.corner-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.corner-svg polygon { fill: rgba(56, 217, 169, .08); stroke: var(--accent); stroke-width: 0.4; stroke-dasharray: 1.2 0.8; vector-effect: non-scaling-stroke; }
+.handle { position: absolute; width: 22px; height: 22px; margin-left: -11px; margin-top: -11px; border-radius: 50%; background: var(--accent); border: 2px solid #06231c; display: grid; place-items: center; cursor: grab; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+.handle.dragging { cursor: grabbing; transform: scale(1.2); }
+.handle span { font: 700 8px var(--mono); color: #06231c; }
+.corner-values { display: grid; gap: 5px; }
+.corner-row { display: flex; gap: 5px; align-items: center; font-size: 11.5px; flex-wrap: wrap; }
+.corner-row button { padding: 2px 7px; font-size: 11px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 5px; }
+.corner-row .mono:first-child { width: 42px; }
 .submit-bar { display: flex; gap: 10px; }
 .result { margin-top: 20px; display: grid; gap: 8px; }
 .result h3 { font-size: 15px; }
@@ -204,4 +327,5 @@ select, input { background: var(--bg-3); color: var(--text); border: 1px solid v
 .warn { color: var(--warn); }
 .bad { color: var(--danger); }
 .error { color: var(--danger); }
+@media (max-width: 900px) { .preview-wrap { grid-template-columns: 1fr; } }
 </style>
