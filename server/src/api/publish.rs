@@ -48,6 +48,7 @@ pub async fn publish(
     if payload.query_code.is_empty() {
         return Err(AppError::BadRequest("查询码不能为空".into()));
     }
+    super::marking::advance_status(&pool, exam_id, "published").await;
 
     // 1. 取班级整体统计（与 /statistics 同源）
     let summary: serde_json::Value = sqlx::query_scalar(

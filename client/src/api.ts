@@ -127,6 +127,27 @@ export interface MarkingSlice {
   total_count: number;
 }
 
+export interface MarkingProgressItem {
+  sheet_id: number;
+  student_no: string | null;
+  student_name: string | null;
+  question_no: number;
+  image_path: string;
+  score: number | null;
+  comment: string | null;
+  marked: boolean;
+}
+
+export interface TaskInfo {
+  task_id: string;
+  kind: string;
+  status: "running" | "done" | "failed";
+  total: number;
+  done: number;
+  message: string | null;
+  result: AlignSummary | null;
+}
+
 export function listExams(): Promise<Exam[]> {
   return unwrap<Exam[]>("list_exams");
 }
@@ -291,4 +312,35 @@ export function getExamAnswers(examId: number): Promise<AnswerItemOut[]> {
 
 export function autoBindSheets(examId: number): Promise<{ bound: number; unmatched: number; unmatched_sheet_ids: number[] }> {
   return unwrap("auto_bind_sheets", { id: examId });
+}
+
+// ── 第 4 步：回看/改分/打回、任务进度、考试状态 ─────────────
+
+export function markingProgress(examId: number): Promise<MarkingProgressItem[]> {
+  return unwrap("marking_progress", { id: examId });
+}
+
+export function markingSlice(examId: number, sheetId: number, questionNo: number): Promise<MarkingSlice | null> {
+  return unwrap("marking_slice", { id: examId, sheetId, questionNo });
+}
+
+export function resetSubjective(sheetId: number, questionNo: number): Promise<unknown> {
+  return invoke("reset_subjective", { sheetId, questionNo });
+}
+
+export function alignScansAsync(payload: {
+  template_id: number;
+  image_paths: string[];
+  corner_prior?: Corner[] | null;
+  exam_id?: number | null;
+}): Promise<{ task_id: string; total: number }> {
+  return unwrap("align_scans_async", payload);
+}
+
+export function getTask(taskId: string): Promise<TaskInfo> {
+  return unwrap("get_task", { taskId });
+}
+
+export function changeExamStatus(examId: number, status: string): Promise<unknown> {
+  return unwrap("change_exam_status", { id: examId, status });
 }

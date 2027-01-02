@@ -512,6 +512,57 @@ async fn export_query_package(
     Ok(Some(target_path.to_string_lossy().into_owned()))
 }
 
+// ── 第 4 步：回看/改分/打回、任务进度、考试状态 ───────────────
+
+#[tauri::command]
+async fn marking_progress(id: i64) -> Result<ApiEnvelope<Vec<serde_json::Value>>, String> {
+    call_api(reqwest::Method::GET, &format!("/api/exams/{id}/marking/progress"), None).await
+}
+
+#[tauri::command]
+async fn marking_slice(
+    id: i64,
+    sheet_id: i64,
+    question_no: i32,
+) -> Result<ApiEnvelope<Option<serde_json::Value>>, String> {
+    call_api(
+        reqwest::Method::GET,
+        &format!("/api/exams/{id}/marking/slice?sheet_id={sheet_id}&question_no={question_no}"),
+        None,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn reset_subjective(sheet_id: i64, question_no: i32) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(
+        reqwest::Method::DELETE,
+        &format!("/api/marking/subjective?sheet_id={sheet_id}&question_no={question_no}"),
+        None,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn align_scans_async(payload: serde_json::Value) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(reqwest::Method::POST, "/api/align/async", Some(&payload)).await
+}
+
+#[tauri::command]
+async fn get_task(task_id: String) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(reqwest::Method::GET, &format!("/api/tasks/{task_id}"), None).await
+}
+
+#[tauri::command]
+async fn change_exam_status(id: i64, status: String) -> Result<ApiEnvelope<serde_json::Value>, String> {
+    call_api(
+        reqwest::Method::POST,
+        &format!("/api/exams/{id}/status"),
+        Some(&serde_json::json!({ "status": status })),
+    )
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -555,6 +606,12 @@ pub fn run() {
             export_query_package,
             get_exam_answers,
             auto_bind_sheets,
+            marking_progress,
+            marking_slice,
+            reset_subjective,
+            align_scans_async,
+            get_task,
+            change_exam_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

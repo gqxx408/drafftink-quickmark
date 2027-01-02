@@ -12,7 +12,11 @@ import {
   uncertainQueue,
   reviewObjective,
   recognizeExam,
+  markingProgress,
+  markingSlice,
+  resetSubjective,
   type MarkingSlice,
+  type MarkingProgressItem,
   type UncertainItem,
 } from "../api";
 
@@ -24,7 +28,9 @@ const emit = defineEmits<{
 
 /* ---------------- 状态 ---------------- */
 const slice = ref<MarkingSlice | null>(null);
-const view = ref<"marking" | "review">("marking");
+const view = ref<"marking" | "review" | "browse">("marking");
+const progressItems = ref<MarkingProgressItem[]>([]);
+const browseFilter = ref("");
 const busy = ref(false);
 const status = ref("");
 const uncertainty = ref<UncertainItem[]>([]);
@@ -250,6 +256,60 @@ function switchToReview() {
   view.value = "review";
   void loadUncertain();
 }
+function switchToBrowse() {
+  view.value = "browse";
+  void loadProgress();
+}
+async function loadProgress() {
+  busy.value = true;
+  try {
+    progressItems.value = await markingProgress(props.examId);
+  } catch (e) {
+    status.value = String(e);
+  } finally {
+    busy.value = false;
+  }
+}
+const filteredProgress = computed(() => {
+  const q = browseFilter.value.trim().toLowerCase();
+  if (!q) return progressItems.value;
+  return progressItems.value.filter((p) =>
+    [p.student_no, p.student_name, String(p.sheet_id), `第 ${p.question_no} 题`]
+      .some((v) => (v ?? "").toLowerCase().includes(q)),
+  );
+});
+/** 按 sheet + 题号定位切片，切回阅卷视图改分/回看 */
+async function locateSlice(sheetId: number, questionNo: number) {
+  busy.value = true;
+  try {
+    const s = await markingSlice(props.examId, sheetId, questionNo);
+    if (s) {
+      slice.value = s;
+      fillFromSlice(s);
+      emit("progress", s.marked_count, s.total_count);
+      view.value = "marking";
+      showToast(`已定位 sheet #${sheetId} 第 ${questionNo} 题`);
+    }
+  } catch (e) {
+    showToast(String(e), "err");
+  } finally {
+    busy.value = false;
+  }
+}
+/** 打回重批：删除该题给分，回到待阅队列 */
+async function resetOne(sheetId: number, questionNo: number) {
+  busy.value = true;
+  try {
+    await resetSubjective(sheetId, questionNo);
+    showToast(`已打回 sheet #${sheetId} 第 ${questionNo} 题`);
+    await loadProgress();
+    await loadNext();
+  } catch (e) {
+    showToast(String(e), "err");
+  } finally {
+    busy.value = false;
+  }
+}
 async function loadUncertain() {
   busy.value = true;
   try {
@@ -461,6 +521,7 @@ defineExpose({ toggleHelp: () => (helpOpen.value = !helpOpen.value) });
           <div class="view-tabs">
             <button :class="{ active: view === 'marking' }" @click="view = 'marking'">阅卷</button>
             <button @click="switchToReview">存疑复核</button>
+            <button @click="switchToBrowse">已阅回看</button>
             <button :disabled="busy" @click="runRecognize">重新识别</button>
           </div>
           <div v-if="toast" class="toast" :class="toast.type">{{ toast.text }}</div>
@@ -470,7 +531,7 @@ defineExpose({ toggleHelp: () => (helpOpen.value = !helpOpen.value) });
     </main>
 
     <!-- 存疑复核：单栏 -->
-    <main v-else class="main single">
+    <main v-else-if="view === 'review'" class="main single">
       <div class="view-card">
         <div class="view-head">
           <h2>存疑复核队列</h2>
@@ -499,6 +560,44 @@ defineExpose({ toggleHelp: () => (helpOpen.value = !helpOpen.value) });
           复核结果直接进入成绩汇总。
           <button class="btn-ghost" style="flex:none" @click="view = 'marking'">返回阅卷</button>
         </div>
+      </div>
+    </main>
+
+    <!-- 已阅回看 / 改分 / 打回重批：单栏 -->
+    <main v-else class="main single">
+      <div class="view-card">
+        <div class="view-head">
+          <h2>已阅回看 · 改分</h2>
+          <span>按学号/姓名/题号定位切片，点击回看改分，或打回重批</span>
+        </div>
+        <div class="row" style="margin-bottom:12px">
+          <input v-model="browseFilter" class="comment-input" style="max-width:340px"
+                 placeholder="搜索学号 / 姓名 / sheet ID / 题号" />
+          <span class="muted mono">{{ filteredProgress.length }} / {{ progressItems.length }} 条</span>
+          <button class="btn-ghost" style="flex:none" @click="loadProgress">刷新</button>
+          <button class="btn-ghost" style="flex:none" @click="view = 'marking'">返回阅卷</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>学号</th><th>姓名</th><th>题号</th><th>状态</th><th>得分</th><th>批注</th><th>操作</th></tr></thead>
+            <tbody>
+              <tr v-for="p in filteredProgress" :key="`${p.sheet_id}-${p.question_no}`">
+                <td class="mono">{{ p.student_no ?? '—' }}</td>
+                <td>{{ p.student_name ?? '—' }}</td>
+                <td class="mono">第 {{ p.question_no }} 题</td>
+                <td><span :class="p.marked ? 'ok' : 'warn'">{{ p.marked ? '已阅' : '待阅' }}</span></td>
+                <td class="mono">{{ p.score ?? '—' }}</td>
+                <td class="muted">{{ p.comment ?? '' }}</td>
+                <td class="row" style="gap:6px">
+                  <button class="btn-ghost" style="flex:none;padding:4px 10px" @click="locateSlice(p.sheet_id, p.question_no)">定位 / 改分</button>
+                  <button v-if="p.marked" class="btn-ghost" style="flex:none;padding:4px 10px" :disabled="busy"
+                          @click="resetOne(p.sheet_id, p.question_no)">打回重批</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-if="!filteredProgress.length" class="muted" style="margin-top:12px">暂无主观题切片。</p>
       </div>
     </main>
 
@@ -613,4 +712,10 @@ defineExpose({ toggleHelp: () => (helpOpen.value = !helpOpen.value) });
 .r-opts { display: flex; gap: 4px; }
 .r-opts button { width: 28px; height: 26px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--text-2); font: 600 12px var(--mono); }
 .r-opts button.sel { background: var(--accent); border-color: var(--accent); color: #06231c; }
+.table-wrap { max-height: 460px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.table-wrap table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.table-wrap th, .table-wrap td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line-soft); }
+.table-wrap th { color: var(--text-3); font-weight: 500; position: sticky; top: 0; background: var(--bg-2); }
+.ok { color: var(--accent); }
+.warn { color: var(--warn); }
 </style>

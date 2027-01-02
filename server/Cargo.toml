@@ -24,6 +24,7 @@ sha2 = "0.10"
 base64 = "0.22"
 hex = "0.4"
 rand = "0.8"
+uuid = { version = "1", features = ["v4"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # P0 身份收敛：统一用 drafftink-id 的 JWKS 公钥验签 Bearer token
@@ -35,4 +36,4 @@ drafftink-contracts = { path = "../../drafftink-contracts" }
 # 测试内起真实 id 服务、直签 token，走完整 HTTP 验签链路
 drafftink-id = { path = "../../drafftink-id" }
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
-uuid = { version = "1", features = ["v4"] }
+tower = { version = "0.5", features = ["util"] }

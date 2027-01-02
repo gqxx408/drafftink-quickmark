@@ -42,7 +42,8 @@
   - 长任务走 `spawn_blocking`，内部 rayon 并行；单次上限 200 张。
   - 四角检测：去孤立噪点 → 优先边缘带深色像素 → 凸包求四边形 → 几何合理性校验（面积占比/页面覆盖/四象限/边长），抗阴影与中央文字干扰。
   - 配准失败标记 `fallback`；客户端在扫描图上**拖动 4 个角点**校正（同时支持微调），校正参数作为整批 `corner_prior` 先验（§4.2.4）。
-  - 传 `exam_id` 时结果落 `answer_sheets` / `sheet_blocks`（含配准矩阵与 bbox）。
+  - 传 `exam_id` 时结果落 `answer_sheets` / `sheet_blocks`（含配准矩阵与 bbox），并自动推进 `draft→scanning`。
+  - `POST /api/align/async` + `GET /api/tasks/{id}`：后台任务与实时进度（tasks 表），客户端显示进度条。
 - 验收测试：`cargo test --release -p quickmark-server --test align_accuracy`，50 张合成歪斜图验证切块命中率 ≥ 98%。
 
 ## 阅卷（M3）
@@ -57,6 +58,8 @@
 - `GET /api/exams/{id}/uncertain` / `POST /api/review/objective`：存疑复核队列与批量确认；存疑项自动裁出该题选项行 PNG（`review_image_path`）供复核页直观判读
 - `GET /api/exams/{id}/marking/next` / `POST /api/marking/subjective`：主观题预取下一张 + 给分批注（§4.4）
 - `POST /api/exams/{id}/finalize`：按 sheet 汇总总分（相关子查询，避免两张明细表笛卡尔积重复计分）
+- **回看/改分/打回**：`GET /api/exams/{id}/marking/progress`（全部主观题给分状态，支持按学号/姓名/题号筛选）、`GET /api/exams/{id}/marking/slice?sheet_id=&question_no=`（定位切片改分）、`DELETE /api/marking/subjective?sheet_id=&question_no=`（打回重批）
+- **考试状态流转**：`POST /api/exams/{id}/status` 校验 `draft→scanning→marking→published` 不回退；align/recognize/给分/publish 自动推进
 
 客户端工作台：数字键给分、Enter 提交并下一份、J/K 翻页、Esc 撤销；复核页只展示存疑项。
 

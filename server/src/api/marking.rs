@@ -156,6 +156,70 @@ pub async fn create_exam(
     })))
 }
 
+/// 关键操作自动推进考试状态（不回退，仅向前）
+pub(crate) async fn advance_status(pool: &PgPool, exam_id: i64, target: &str) {
+    let _ = sqlx::query(
+        r#"
+        UPDATE exams SET status = $2
+        WHERE id = $1 AND CASE status
+            WHEN 'draft' THEN $2 IN ('scanning','marking','published')
+            WHEN 'scanning' THEN $2 IN ('marking','published')
+            WHEN 'marking' THEN $2 = 'published'
+            ELSE FALSE END
+        "#,
+    )
+    .bind(exam_id)
+    .bind(target)
+    .execute(pool)
+    .await;
+}
+
+/// 考试状态合法流转：draft → scanning → marking → published（允许停在任意阶段）
+fn can_transition(from: &str, to: &str) -> bool {
+    let order = |s: &str| match s {
+        "draft" => 0,
+        "scanning" => 1,
+        "marking" => 2,
+        "published" => 3,
+        _ => -1,
+    };
+    let (a, b) = (order(from), order(to));
+    a >= 0 && b >= 0 && b >= a
+}
+
+/// POST /api/exams/{id}/status —— 显式推进考试状态（不回退）
+#[derive(Debug, Deserialize)]
+pub struct StatusChange {
+    pub status: String,
+}
+
+pub async fn change_status(
+    State(pool): State<PgPool>,
+    Path(exam_id): Path<i64>,
+    Json(payload): Json<StatusChange>,
+) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
+    let current: String = sqlx::query_scalar("SELECT status FROM exams WHERE id = $1")
+        .bind(exam_id)
+        .fetch_optional(&pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("考试 {exam_id} 不存在")))?;
+    if !can_transition(&current, &payload.status) {
+        return Err(AppError::BadRequest(format!(
+            "非法状态流转：{current} → {}（仅允许 draft→scanning→marking→published）",
+            payload.status
+        )));
+    }
+    sqlx::query("UPDATE exams SET status = $2 WHERE id = $1")
+        .bind(exam_id)
+        .bind(&payload.status)
+        .execute(&pool)
+        .await?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "exam_id": exam_id,
+        "status": payload.status,
+    }))))
+}
+
 /// GET /api/exams —— 考试列表
 pub async fn list_exams(
     State(pool): State<PgPool>,
@@ -284,6 +348,7 @@ pub async fn recognize(
     State(pool): State<PgPool>,
     Path(exam_id): Path<i64>,
 ) -> AppResult<Json<ApiResponse<RecognizeSummary>>> {
+    advance_status(&pool, exam_id, "marking").await;
     let def = exam_definition(&pool, exam_id).await?;
     let objective_blocks: Vec<(usize, String, Vec<String>, i32, usize)> = def
         .blocks
@@ -480,6 +545,71 @@ pub async fn review_objective(
 
 // ── 主观题阅卷 ────────────────────────────────────────────────
 
+/// 组装单个主观题切片（含学生信息、已给分、全场进度），供 next 与按题定位复用。
+async fn build_slice(
+    pool: &PgPool,
+    exam_id: i64,
+    sheet_id: i64,
+    qno: i32,
+    image_path: String,
+    full_score: f64,
+) -> AppResult<MarkingSlice> {
+    let existing: Option<(Option<f64>, Option<String>)> = sqlx::query_as(
+        "SELECT score, comment FROM subjective_scores WHERE sheet_id = $1 AND question_no = $2",
+    )
+    .bind(sheet_id)
+    .bind(qno)
+    .fetch_optional(pool)
+    .await?;
+
+    let student: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        r#"
+        SELECT st.student_no, st.name, st.class_id
+        FROM answer_sheets a LEFT JOIN students st ON st.id = a.student_id
+        WHERE a.id = $1
+        "#,
+    )
+    .bind(sheet_id)
+    .fetch_optional(pool)
+    .await?;
+    let (student_no, student_name, class_id) = student.unwrap_or((None, None, None));
+
+    let marked_count: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*) FROM subjective_scores ss
+        JOIN answer_sheets a ON a.id = ss.sheet_id
+        WHERE a.exam_id = $1
+        "#,
+    )
+    .bind(exam_id)
+    .fetch_one(pool)
+    .await?;
+    let total_count: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*) FROM sheet_blocks sb
+        JOIN answer_sheets a ON a.id = sb.sheet_id
+        WHERE a.exam_id = $1 AND sb.block_type = 'subjective'
+        "#,
+    )
+    .bind(exam_id)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(MarkingSlice {
+        sheet_id,
+        question_no: qno,
+        full_score,
+        image_path,
+        existing_score: existing.as_ref().and_then(|e| e.0),
+        existing_comment: existing.as_ref().and_then(|e| e.1.clone()),
+        student_no,
+        student_name,
+        class_id,
+        marked_count,
+        total_count,
+    })
+}
+
 /// GET /api/exams/{id}/marking/next —— 取下一份待阅主观题切片（§6.1，预取下一张）
 pub async fn marking_next(
     State(pool): State<PgPool>,
@@ -545,61 +675,94 @@ pub async fn marking_next(
         .find(|(q, _)| *q == qno)
         .map(|(_, f)| *f)
         .unwrap_or(10.0);
-    let existing: Option<(Option<f64>, Option<String>)> = sqlx::query_as(
-        "SELECT score, comment FROM subjective_scores WHERE sheet_id = $1 AND question_no = $2",
-    )
-    .bind(sheet_id)
-    .bind(qno)
-    .fetch_optional(&pool)
-    .await?;
+    let slice = build_slice(&pool, exam_id, sheet_id, qno, image_path, full_score).await?;
+    Ok(Json(ApiResponse::ok(Some(slice))))
+}
 
-    // 学生信息（纸张页眉）与主观题总进度（进度环）
-    let student: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+/// GET /api/exams/{id}/marking/slice?sheet_id=&question_no= —— 按学生/题号定位切片（回看/改分）
+pub async fn marking_slice(
+    State(pool): State<PgPool>,
+    Path(exam_id): Path<i64>,
+    Query(q): Query<SliceQuery>,
+) -> AppResult<Json<ApiResponse<Option<MarkingSlice>>>> {
+    let (qno, image_path, full_score): (i32, String, f64) = sqlx::query_as(
         r#"
-        SELECT st.student_no, st.name, st.class_id
-        FROM answer_sheets a LEFT JOIN students st ON st.id = a.student_id
-        WHERE a.id = $1
-        "#,
-    )
-    .bind(sheet_id)
-    .fetch_optional(&pool)
-    .await?;
-    let (student_no, student_name, class_id) = student.unwrap_or((None, None, None));
-
-    let marked_count: i64 = sqlx::query_scalar(
-        r#"
-        SELECT COUNT(*) FROM subjective_scores ss
-        JOIN answer_sheets a ON a.id = ss.sheet_id
-        WHERE a.exam_id = $1
-        "#,
-    )
-    .bind(exam_id)
-    .fetch_one(&pool)
-    .await?;
-    let total_count: i64 = sqlx::query_scalar(
-        r#"
-        SELECT COUNT(*) FROM sheet_blocks sb
+        SELECT sb.question_no, sb.image_path,
+               COALESCE(ea.full_score::float8, 10.0) AS full_score
+        FROM sheet_blocks sb
         JOIN answer_sheets a ON a.id = sb.sheet_id
+        LEFT JOIN exam_answers ea ON ea.exam_id = a.exam_id AND ea.question_no = sb.question_no
+        WHERE sb.sheet_id = $1 AND sb.question_no = $2 AND a.exam_id = $3
+          AND sb.block_type = 'subjective'
+        LIMIT 1
+        "#,
+    )
+    .bind(q.sheet_id)
+    .bind(q.question_no)
+    .bind(exam_id)
+    .fetch_optional(&pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("主观题切片不存在".into()))?;
+    let slice = build_slice(&pool, exam_id, q.sheet_id, qno, image_path, full_score).await?;
+    Ok(Json(ApiResponse::ok(Some(slice))))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SliceQuery {
+    pub sheet_id: i64,
+    pub question_no: i32,
+}
+
+/// GET /api/exams/{id}/marking/progress —— 全部主观题给分状态（按学生/题号回看定位）
+pub async fn marking_progress(
+    State(pool): State<PgPool>,
+    Path(exam_id): Path<i64>,
+) -> AppResult<Json<ApiResponse<Vec<MarkingProgressItem>>>> {
+    let rows: Vec<MarkingProgressItem> = sqlx::query_as(
+        r#"
+        SELECT a.id AS sheet_id, st.student_no, st.name AS student_name,
+               sb.question_no, sb.image_path,
+               ss.score::float8 AS score, ss.comment,
+               (ss.score IS NOT NULL) AS marked
+        FROM sheet_blocks sb
+        JOIN answer_sheets a ON a.id = sb.sheet_id
+        LEFT JOIN students st ON st.id = a.student_id
+        LEFT JOIN subjective_scores ss ON ss.sheet_id = a.id AND ss.question_no = sb.question_no
         WHERE a.exam_id = $1 AND sb.block_type = 'subjective'
+        ORDER BY a.id, sb.question_no
+        LIMIT 2000
         "#,
     )
     .bind(exam_id)
-    .fetch_one(&pool)
+    .fetch_all(&pool)
     .await?;
+    Ok(Json(ApiResponse::ok(rows)))
+}
 
-    Ok(Json(ApiResponse::ok(Some(MarkingSlice {
-        sheet_id,
-        question_no: qno,
-        full_score,
-        image_path,
-        existing_score: existing.as_ref().and_then(|e| e.0),
-        existing_comment: existing.as_ref().and_then(|e| e.1.clone()),
-        student_no,
-        student_name,
-        class_id,
-        marked_count,
-        total_count,
-    }))))
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct MarkingProgressItem {
+    pub sheet_id: i64,
+    pub student_no: Option<String>,
+    pub student_name: Option<String>,
+    pub question_no: i32,
+    pub image_path: String,
+    pub score: Option<f64>,
+    pub comment: Option<String>,
+    pub marked: bool,
+}
+
+/// DELETE /api/marking/subjective?sheet_id=&question_no= —— 打回重批（删除该题给分）
+pub async fn reset_subjective(
+    State(pool): State<PgPool>,
+    Query(q): Query<SliceQuery>,
+) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
+    let n = sqlx::query("DELETE FROM subjective_scores WHERE sheet_id = $1 AND question_no = $2")
+        .bind(q.sheet_id)
+        .bind(q.question_no)
+        .execute(&pool)
+        .await?
+        .rows_affected();
+    Ok(Json(ApiResponse::ok(serde_json::json!({ "reset": n }))))
 }
 
 /// POST /api/marking/subjective —— 提交给分与批注（§6.1，支持批量）
@@ -609,6 +772,16 @@ pub async fn submit_subjective(
 ) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
     if payload.scores.is_empty() {
         return Err(AppError::BadRequest("给分清单不能为空".into()));
+    }
+    if let Some(first) = payload.scores.first() {
+        let exam_id: Option<i64> =
+            sqlx::query_scalar("SELECT exam_id FROM answer_sheets WHERE id = $1")
+                .bind(first.sheet_id)
+                .fetch_optional(&pool)
+                .await?;
+        if let Some(exam_id) = exam_id {
+            advance_status(&pool, exam_id, "marking").await;
+        }
     }
     let mut tx = pool.begin().await?;
     for s in &payload.scores {
@@ -658,6 +831,7 @@ pub async fn finalize_scores(
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/exams", get(list_exams).post(create_exam))
+        .route("/api/exams/{id}/status", post(change_status))
         .route(
             "/api/exams/{id}/answers",
             get(get_answers).post(put_answers),
@@ -665,15 +839,29 @@ pub fn router() -> Router<AppState> {
         .route("/api/exams/{id}/recognize", post(recognize))
         .route("/api/exams/{id}/uncertain", get(uncertain_queue))
         .route("/api/exams/{id}/marking/next", get(marking_next))
+        .route("/api/exams/{id}/marking/slice", get(marking_slice))
+        .route("/api/exams/{id}/marking/progress", get(marking_progress))
         .route("/api/exams/{id}/finalize", post(finalize_scores))
         .route("/api/review/objective", post(review_objective))
-        .route("/api/marking/subjective", post(submit_subjective))
+        .route("/api/marking/subjective", post(submit_subjective).delete(reset_subjective))
 }
 
 #[cfg(test)]
 mod tests {
     use super::question_row_crop;
     use image::{GrayImage, Luma};
+
+    #[test]
+    fn exam_status_only_advances() {
+        use super::can_transition;
+        assert!(can_transition("draft", "scanning"));
+        assert!(can_transition("scanning", "marking"));
+        assert!(can_transition("marking", "published"));
+        assert!(can_transition("draft", "published")); // 允许跳过（如交换包直入）
+        assert!(!can_transition("published", "draft"));
+        assert!(!can_transition("marking", "scanning"));
+        assert!(!can_transition("draft", "unknown"));
+    }
 
     #[test]
     fn crops_requested_question_row_with_margin() {

@@ -11,6 +11,7 @@ import {
   fetchTemplates,
   createExam,
   listExams,
+  changeExamStatus,
   type Template,
   type Exam,
 } from "./api";
@@ -94,6 +95,23 @@ async function addExam() {
     await loadExams();
   } catch (e) {
     examError.value = String(e);
+  }
+}
+
+const STATUS_NEXT: Record<string, string> = {
+  draft: "scanning",
+  scanning: "marking",
+  marking: "published",
+};
+async function advanceExam(e: Exam) {
+  const next = STATUS_NEXT[e.status];
+  if (!next) return;
+  examError.value = "";
+  try {
+    await changeExamStatus(e.id, next);
+    await loadExams();
+  } catch (err) {
+    examError.value = String(err);
   }
 }
 
@@ -309,9 +327,15 @@ onMounted(() => {
               <div class="card-head">
                 <div>
                   <h3 style="margin:0;font-size:15px">{{ e.name }} <span class="muted mono">#{{ e.id }}</span></h3>
-                  <p class="muted" style="margin:4px 0 0">{{ e.subject }} · 模板 {{ e.template_id }} v{{ e.template_version }} · {{ e.status }}</p>
+                  <p class="muted" style="margin:4px 0 0">
+                    {{ e.subject }} · 模板 {{ e.template_id }} v{{ e.template_version }} ·
+                    <span class="status-badge">{{ e.status }}</span>
+                  </p>
                 </div>
                 <div class="row">
+                  <button v-if="STATUS_NEXT[e.status]" class="btn-ghost" @click="advanceExam(e)">
+                    推进至 {{ STATUS_NEXT[e.status] }}
+                  </button>
                   <button class="btn-ghost" @click="openExam(e, 'answers')">设置标准答案</button>
                   <button class="btn-primary" style="width:auto;padding:8px 16px" @click="openExam(e, 'marking')">进入阅卷</button>
                   <button class="btn-ghost" @click="openExam(e, 'stats')">统计/发布</button>
@@ -371,4 +395,5 @@ onMounted(() => {
 .exam-card h3 { font-weight: 650; }
 .versions { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; display: grid; gap: 4px; }
 .version-row { display: flex; gap: 16px; font-size: 12px; }
+.status-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font: 600 11px var(--mono); }
 </style>

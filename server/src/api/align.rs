@@ -1,7 +1,7 @@
 //! 批量配准 API（文档 §4.2 / §6.1）。
 //! 长任务在 spawn_blocking 中执行，内部 rayon 并行，不阻塞异步运行时。
 
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -124,11 +124,92 @@ async fn persist_sheet(
     Ok(sheet_id)
 }
 
-/// POST /api/align —— 批量配准。
+/// POST /api/align —— 批量配准（同步返回）。
 pub async fn align(
     State(pool): State<PgPool>,
     Json(payload): Json<AlignRequest>,
 ) -> AppResult<Json<ApiResponse<AlignSummary>>> {
+    Ok(Json(ApiResponse::ok(execute_align(&pool, payload, None).await?)))
+}
+
+/// POST /api/align/async —— 提交后台配准任务，立即返回 task_id（§6.2 不阻塞 HTTP）。
+pub async fn align_async(
+    State(pool): State<PgPool>,
+    Json(payload): Json<AlignRequest>,
+) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
+    let task_id = uuid::Uuid::new_v4().to_string();
+    let total = payload.image_paths.len() as i64;
+    sqlx::query(
+        r#"
+        INSERT INTO tasks (id, exam_id, kind, status, total, done)
+        VALUES ($1, $2, 'align', 'running', $3, 0)
+        "#,
+    )
+    .bind(&task_id)
+    .bind(payload.exam_id)
+    .bind(total)
+    .execute(&pool)
+    .await?;
+
+    let bg_pool = pool.clone();
+    let bg_id = task_id.clone();
+    tokio::spawn(async move {
+        match execute_align(&bg_pool, payload, Some(&bg_id)).await {
+            Ok(summary) => {
+                let _ = sqlx::query(
+                    "UPDATE tasks SET status='done', done=total, result=$2, message=$3, updated_at=now() WHERE id=$1",
+                )
+                .bind(&bg_id)
+                .bind(serde_json::to_value(&summary).unwrap_or(serde_json::Value::Null))
+                .bind(format!("成功 {} / 待校正 {} / 失败 {}", summary.ok, summary.fallback, summary.failed))
+                .execute(&bg_pool)
+                .await;
+            }
+            Err(e) => {
+                let _ = sqlx::query(
+                    "UPDATE tasks SET status='failed', message=$2, updated_at=now() WHERE id=$1",
+                )
+                .bind(&bg_id)
+                .bind(e.to_string())
+                .execute(&bg_pool)
+                .await;
+            }
+        }
+    });
+    Ok(Json(ApiResponse::ok(serde_json::json!({ "task_id": task_id, "total": total }))))
+}
+
+/// GET /api/tasks/{id} —— 查询长任务进度与结果（§6.1）
+pub async fn get_task(
+    State(pool): State<PgPool>,
+    Path(id): Path<String>,
+) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
+    type TaskRow = (String, String, i32, i32, Option<String>, Option<serde_json::Value>);
+    let row: Option<TaskRow> = sqlx::query_as(
+            "SELECT kind, status, total, done, message, result FROM tasks WHERE id = $1",
+        )
+        .bind(&id)
+        .fetch_optional(&pool)
+        .await?;
+    let (kind, status, total, done, message, result) =
+        row.ok_or_else(|| AppError::NotFound(format!("任务 {id} 不存在")))?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "task_id": id,
+        "kind": kind,
+        "status": status,
+        "total": total,
+        "done": done,
+        "message": message,
+        "result": result,
+    }))))
+}
+
+/// 配准核心实现；task_id 非空时逐张写回进度。
+async fn execute_align(
+    pool: &PgPool,
+    payload: AlignRequest,
+    task_id: Option<&str>,
+) -> AppResult<AlignSummary> {
     if payload.image_paths.is_empty() {
         return Err(AppError::BadRequest("扫描图清单不能为空".into()));
     }
@@ -142,7 +223,7 @@ pub async fn align(
         r#"SELECT definition FROM templates WHERE id = $1"#,
         payload.template_id
     )
-    .fetch_optional(&pool)
+    .fetch_optional(pool)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("模板 {} 不存在", payload.template_id)))?;
 
@@ -181,8 +262,13 @@ pub async fn align(
             )
             .bind(exam_id)
             .bind(format!("align-{}", chrono::Utc::now().timestamp()))
-            .fetch_one(&pool)
+            .fetch_one(pool)
             .await?;
+            // 状态流转：draft -> scanning（§6.1 考试状态）
+            let _ = sqlx::query("UPDATE exams SET status='scanning' WHERE id=$1 AND status='draft'")
+                .bind(exam_id)
+                .execute(pool)
+                .await;
             Some((exam_id, bid))
         }
         None => None,
@@ -193,7 +279,16 @@ pub async fn align(
     let mut failed = 0usize;
     let mut sheets = Vec::with_capacity(outcomes.len());
 
+    let mut processed = 0usize;
     for (path, result) in outcomes {
+        processed += 1;
+        if let Some(tid) = task_id {
+            let _ = sqlx::query("UPDATE tasks SET done=$2, updated_at=now() WHERE id=$1")
+                .bind(tid)
+                .bind(processed as i64)
+                .execute(pool)
+                .await;
+        }
         match result {
             Ok((outcome, aligned)) => {
                 match outcome.align_status.as_str() {
@@ -218,7 +313,7 @@ pub async fn align(
                 };
                 let sheet_id = if let Some((exam_id, bid)) = batch_id {
                     Some(
-                        persist_sheet(&pool, exam_id, &path, &outcome, bid, &block_paths).await?,
+                        persist_sheet(pool, exam_id, &path, &outcome, bid, &block_paths).await?,
                     )
                 } else {
                     None
@@ -246,13 +341,13 @@ pub async fn align(
         }
     }
 
-    Ok(Json(ApiResponse::ok(AlignSummary {
+    Ok(AlignSummary {
         total: sheets.len(),
         ok,
         fallback,
         failed,
         sheets,
-    })))
+    })
 }
 
 #[derive(sqlx::FromRow)]

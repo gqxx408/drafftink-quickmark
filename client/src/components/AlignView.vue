@@ -8,6 +8,8 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import ThemeToggle from "./ThemeToggle.vue";
 import {
   alignScans,
+  alignScansAsync,
+  getTask,
   pickScanFolder,
   listImagesInFolder,
   type AlignSummary,
@@ -146,10 +148,33 @@ function nudge(index: number, axis: "x" | "y", delta: number) {
   showPrior.value = true;
 }
 
+const taskId = ref("");
+const taskDone = ref(0);
+const taskTotal = ref(0);
+
+async function pollTask(id: string) {
+  for (let i = 0; i < 600; i++) {
+    const t = await getTask(id);
+    taskDone.value = t.done;
+    taskTotal.value = t.total;
+    if (t.status === "done") {
+      summary.value = t.result ?? summary.value;
+      status.value = t.message ?? "配准完成";
+      return;
+    }
+    if (t.status === "failed") {
+      throw new Error(t.message ?? "配准任务失败");
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error("任务超时，请查看服务端日志");
+}
+
 async function run() {
   error.value = "";
   status.value = "";
   summary.value = null;
+  taskId.value = "";
   if (templateId.value === null) {
     error.value = "请先选择模板";
     return;
@@ -160,11 +185,17 @@ async function run() {
   }
   busy.value = true;
   try {
-    summary.value = await alignScans({
+    const payload = {
       template_id: templateId.value,
       image_paths: imagePaths.value,
       corner_prior: showPrior.value ? prior.value : null,
-    });
+    };
+    // 批量走异步任务接口，进度条实时更新，不阻塞 UI（§6.2）
+    const t = await alignScansAsync(payload);
+    taskId.value = t.task_id;
+    taskTotal.value = t.total;
+    taskDone.value = 0;
+    await pollTask(t.task_id);
   } catch (e) {
     error.value = String(e);
   } finally {
@@ -261,6 +292,11 @@ async function run() {
       </div>
     </div>
 
+    <div v-if="taskId" class="task-progress">
+      <div class="section-title">任务进度 <span class="hint-inline mono">{{ taskDone }} / {{ taskTotal }}</span></div>
+      <div class="bar-track"><div class="bar" :style="{ width: (taskTotal ? taskDone / taskTotal * 100 : 0) + '%' }"></div></div>
+    </div>
+
     <div class="submit-bar">
       <button class="btn-primary" style="width:auto;padding:11px 28px" :disabled="busy || !imagePaths.length" @click="run">
         {{ busy ? "配准中…" : "开始配准整批" }}
@@ -318,6 +354,9 @@ select, input { background: var(--bg-3); color: var(--text); border: 1px solid v
 .corner-row button { padding: 2px 7px; font-size: 11px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 5px; }
 .corner-row .mono:first-child { width: 42px; }
 .submit-bar { display: flex; gap: 10px; }
+.task-progress { margin-bottom: 14px; }
+.bar-track { height: 10px; background: var(--bg-3); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.bar { height: 100%; background: var(--accent); transition: width .2s; }
 .result { margin-top: 20px; display: grid; gap: 8px; }
 .result h3 { font-size: 15px; }
 .sheet { padding: 10px 12px; }

@@ -85,6 +85,8 @@ pub fn business_router() -> Router<AppState> {
         )
         .route("/api/templates/{id}/derive", post(templates::derive))
         .route("/api/align", post(align::align))
+        .route("/api/align/async", post(align::align_async))
+        .route("/api/tasks/{id}", get(align::get_task))
         .merge(marking::router())
         .merge(students::router())
         .merge(statistics::router())
