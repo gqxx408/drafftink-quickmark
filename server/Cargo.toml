@@ -29,11 +29,14 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # P0 身份收敛：统一用 drafftink-id 的 JWKS 公钥验签 Bearer token
 drafftink-id-client = { path = "../../drafftink-id/client" }
+# 本机口令模式的 HS256 自签 token（与 id 的 RS256 token 共用 AccessClaims 契约）
+jsonwebtoken = "9"
+# Id 模式登录代理（POST /api/id/token）
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
 # P3 交换包契约（HomeworkPackage / ExchangeResultPackage）与客观判分函数
 drafftink-contracts = { path = "../../drafftink-contracts" }
 
 [dev-dependencies]
 # 测试内起真实 id 服务、直签 token，走完整 HTTP 验签链路
 drafftink-id = { path = "../../drafftink-id" }
-reqwest = { version = "0.12", default-features = false, features = ["json"] }
 tower = { version = "0.5", features = ["util"] }

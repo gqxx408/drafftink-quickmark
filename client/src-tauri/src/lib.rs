@@ -37,20 +37,157 @@ pub struct DerivePayload {
     pub base_image_path: Option<String>,
 }
 
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+impl<T: Serialize> ApiEnvelope<T> {
+    fn ok(data: T) -> Self {
+        Self {
+            code: 0,
+            data,
+            message: String::new(),
+        }
+    }
+}
+
+/// 登录状态：由 Rust 壳持有 token，前端不直接接触令牌内容。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthStatus {
+    pub authenticated: bool,
+    pub mode: String,
+    pub message: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LoginPayload {
+    pub username: Option<String>,
+    pub password: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LoginData {
+    access_token: String,
+    mode: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SessionFile {
+    token: String,
+    mode: String,
+}
+
+pub struct SessionState {
+    token: Mutex<Option<String>>,
+    mode: Mutex<String>,
+}
+
+impl SessionState {
+    fn load() -> Self {
+        if let Ok(token) = std::env::var("QUICKMARK_TOKEN") {
+            let token = token.trim().to_owned();
+            if !token.is_empty() {
+                return Self {
+                    token: Mutex::new(Some(token)),
+                    mode: Mutex::new("id".into()),
+                };
+            }
+        }
+        let (token, mode) = read_session_file().unwrap_or((None, String::new()));
+        Self {
+            token: Mutex::new(token),
+            mode: Mutex::new(mode),
+        }
+    }
+
+    fn token(&self) -> Option<String> {
+        self.token.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn status(&self) -> AuthStatus {
+        let authenticated = self.token().is_some();
+        let mode = self.mode.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        AuthStatus {
+            authenticated,
+            mode,
+            message: String::new(),
+        }
+    }
+
+    fn set(&self, token: String, mode: String) {
+        *self.token.lock().unwrap_or_else(|e| e.into_inner()) = Some(token.clone());
+        *self.mode.lock().unwrap_or_else(|e| e.into_inner()) = mode.clone();
+        write_session_file(&token, &mode);
+    }
+
+    fn clear(&self) {
+        *self.token.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.mode.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        clear_session_file();
+    }
+}
+
+static SESSION: OnceLock<SessionState> = OnceLock::new();
+
+fn session() -> &'static SessionState {
+    SESSION.get_or_init(SessionState::load)
+}
+
+fn session_file_path() -> Option<PathBuf> {
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        return Some(PathBuf::from(local).join("QuickMark").join("session.json"));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return Some(
+            PathBuf::from(home)
+                .join(".config")
+                .join("quickmark")
+                .join("session.json"),
+        );
+    }
+    None
+}
+
+fn read_session_file() -> Option<(Option<String>, String)> {
+    let path = session_file_path()?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let file: SessionFile = serde_json::from_str(&text).ok()?;
+    if file.token.trim().is_empty() {
+        None
+    } else {
+        Some((Some(file.token), file.mode))
+    }
+}
+
+fn write_session_file(token: &str, mode: &str) {
+    let Some(path) = session_file_path() else { return };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).ok();
+    }
+    let body = serde_json::to_string(&SessionFile {
+        token: token.to_owned(),
+        mode: mode.to_owned(),
+    })
+    .unwrap_or_default();
+    std::fs::write(&path, body).ok();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).ok();
+    }
+}
+
+fn clear_session_file() {
+    if let Some(path) = session_file_path() {
+        std::fs::remove_file(path).ok();
+    }
+}
+
 fn api_base() -> String {
     std::env::var("QUICKMARK_API_BASE").unwrap_or_else(|_| DEFAULT_API_BASE.into())
 }
 
-/// 统一身份收敛后业务路由需 Bearer（`aud=quickmark` 的 id token）；
-/// 由宿主进程环境变量注入，前端不接触 token。
-fn api_token() -> Option<String> {
-    std::env::var("QUICKMARK_TOKEN")
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-}
-
-/// 统一内网请求：任何非 2xx 或非 0 业务码都转成前端可读错误。
+/// 统一内网请求：注入登录令牌；401 时清空本机会话并提示重新登录。
 async fn call_api<T: DeserializeOwned>(
     method: reqwest::Method,
     path: &str,
@@ -59,7 +196,7 @@ async fn call_api<T: DeserializeOwned>(
     let url = format!("{}{}", api_base(), path);
     let client = reqwest::Client::new();
     let mut req = client.request(method, &url);
-    if let Some(token) = api_token() {
+    if let Some(token) = session().token() {
         req = req.bearer_auth(token);
     }
     if let Some(payload) = body {
@@ -70,6 +207,10 @@ async fn call_api<T: DeserializeOwned>(
         .await
         .map_err(|e| format!("无法连接内网服务 {url}: {e}"))?;
     let status = resp.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        session().clear();
+        return Err("登录已失效，请重新登录".into());
+    }
     let parsed = resp
         .json::<ApiEnvelope<T>>()
         .await
@@ -78,6 +219,52 @@ async fn call_api<T: DeserializeOwned>(
         return Err(parsed.message.clone());
     }
     Ok(parsed)
+}
+
+/// POST /api/auth/login —— 本机口令或 drafftink-id 统一身份登录。
+#[tauri::command]
+async fn login(payload: LoginPayload) -> Result<ApiEnvelope<AuthStatus>, String> {
+    let url = format!("{}/api/auth/login", api_base());
+    let resp = reqwest::Client::new()
+        .post(&url)
+        .json(&serde_json::json!({
+            "username": payload.username,
+            "password": payload.password,
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("无法连接内网服务 {url}: {e}"))?;
+    let status = resp.status();
+    let parsed = resp
+        .json::<ApiEnvelope<LoginData>>()
+        .await
+        .map_err(|e| format!("响应解析失败: {e}"))?;
+    if !status.is_success() || parsed.code != 0 {
+        return Err(parsed.message.clone());
+    }
+    session().set(parsed.data.access_token, parsed.data.mode.clone());
+    Ok(ApiEnvelope::ok(AuthStatus {
+        authenticated: true,
+        mode: parsed.data.mode,
+        message: "登录成功".into(),
+    }))
+}
+
+/// 清除本机会话。
+#[tauri::command]
+async fn logout() -> Result<ApiEnvelope<AuthStatus>, String> {
+    session().clear();
+    Ok(ApiEnvelope::ok(AuthStatus {
+        authenticated: false,
+        mode: String::new(),
+        message: "已退出登录".into(),
+    }))
+}
+
+/// 查询当前登录状态（启动时调用，决定显示登录页还是工作台）。
+#[tauri::command]
+async fn auth_status() -> Result<ApiEnvelope<AuthStatus>, String> {
+    Ok(ApiEnvelope::ok(session().status()))
 }
 
 /// GET /api/templates —— 模板列表（每个名字的最新版本）。
@@ -565,9 +752,13 @@ async fn change_exam_status(id: i64, status: String) -> Result<ApiEnvelope<serde
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    SESSION.set(SessionState::load()).ok();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            login,
+            logout,
+            auth_status,
             fetch_templates,
             fetch_template,
             fetch_template_versions,

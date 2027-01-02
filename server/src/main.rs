@@ -1,7 +1,6 @@
-use std::sync::Arc;
-
-use drafftink_id_client::JwksVerifier;
-use quickmark_server::{build_router, config::Config, init_pool, run_migrations};
+use quickmark_server::{
+    auth::AuthService, build_router_with_auth, config::Config, init_pool, run_migrations,
+};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -16,18 +15,21 @@ async fn main() -> anyhow::Result<()> {
     let pool = init_pool(&cfg.database_url).await?;
     run_migrations(&pool).await?;
 
-    // 统一身份验签：只拿 drafftink-id 的 JWKS 公钥，本服务不持任何签名私钥。
-    let jwks_url = format!(
-        "{}/.well-known/jwks.json",
-        cfg.id_base_url.trim_end_matches('/')
-    );
-    let auth = Arc::new(JwksVerifier::new(jwks_url, cfg.id_issuer.clone(), cfg.audience.clone()));
-    if let Err(err) = auth.refresh().await {
-        tracing::warn!(%err, "JWKS 预热失败，将在首个请求时重试");
+    let (auth, generated_password) = AuthService::from_config(&cfg)?;
+    auth.warmup().await;
+    if let Some(password) = generated_password {
+        println!("====================================================");
+        println!("QuickMark 本机登录口令: {password}");
+        println!("（可用 QUICKMARK_LOCAL_PASSWORD 指定固定口令）");
+        println!("====================================================");
     }
 
-    tracing::info!(addr = %cfg.bind_addr, "quickmark-server listening (LAN only)");
+    tracing::info!(
+        addr = %cfg.bind_addr,
+        mode = auth.mode(),
+        "quickmark-server listening (LAN only)"
+    );
     let listener = tokio::net::TcpListener::bind(&cfg.bind_addr).await?;
-    axum::serve(listener, build_router(pool, auth)).await?;
+    axum::serve(listener, build_router_with_auth(pool, auth)).await?;
     Ok(())
 }

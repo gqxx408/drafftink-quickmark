@@ -1773,6 +1773,7 @@ dependencies = [
  "drafftink-id-client",
  "hex",
  "image",
+ "jsonwebtoken",
  "pbkdf2",
  "rand 0.8.8",
  "rayon",

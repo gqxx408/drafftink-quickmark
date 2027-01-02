@@ -12,6 +12,9 @@ import {
   createExam,
   listExams,
   changeExamStatus,
+  authStatus,
+  logout,
+  type AuthStatus,
   type Template,
   type Exam,
 } from "./api";
@@ -22,6 +25,7 @@ import StatsPanel from "./components/StatsPanel.vue";
 import FeedbackPanel from "./components/FeedbackPanel.vue";
 import AnswerEditor from "./components/AnswerEditor.vue";
 import ExchangePanel from "./components/ExchangePanel.vue";
+import LoginView from "./components/LoginView.vue";
 import { theme, toggleTheme } from "./theme";
 
 const templates = ref<Template[]>([]);
@@ -180,9 +184,39 @@ const examChip = computed(() => {
   return { name: e.name, subject: e.subject };
 });
 
+const auth = ref<AuthStatus | null>(null);
+const authChecked = ref(false);
+
+async function checkAuth() {
+  try {
+    auth.value = await authStatus();
+  } catch {
+    auth.value = null;
+  }
+  authChecked.value = true;
+  if (auth.value?.authenticated) {
+    await load();
+    await loadExams();
+  }
+}
+
+async function onLoggedIn() {
+  auth.value = await authStatus();
+  await load();
+  await loadExams();
+}
+
+async function doLogout() {
+  await logout();
+  auth.value = null;
+  templates.value = [];
+  exams.value = [];
+  activeExam.value = null;
+  editor.value = null;
+}
+
 onMounted(() => {
-  void load();
-  void loadExams();
+  void checkAuth();
   const tick = () => (clock.value = new Date().toLocaleTimeString("zh-CN", { hour12: false }));
   tick();
   tickTimer = setInterval(tick, 1000);
@@ -190,7 +224,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="shell">
+  <LoginView v-if="authChecked && !auth?.authenticated" @logged-in="onLoggedIn" />
+  <div v-else-if="authChecked" class="shell">
     <!-- ============ 顶栏 ============ -->
     <header class="topbar">
       <div class="brand">
@@ -221,6 +256,9 @@ onMounted(() => {
         </button>
         <button class="icon-btn" @click="openHelp" title="快捷键帮助 (?)">
           <svg><use href="#i-keyboard"></use></svg>
+        </button>
+        <button class="icon-btn" @click="doLogout" title="退出登录">
+          <svg><use href="#i-logout"></use></svg>
         </button>
       </div>
     </header>

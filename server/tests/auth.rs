@@ -12,7 +12,7 @@ use drafftink_id::keys::KeyRing;
 use drafftink_id::store::SqliteStore;
 use drafftink_id::token::TokenService;
 use drafftink_id_client::JwksVerifier;
-use quickmark_server::auth::require_actor;
+use quickmark_server::auth::{AuthService, require_actor};
 
 const ISSUER: &str = "drafftink-id";
 
@@ -67,6 +67,7 @@ async fn test_app(id: &TestId) -> Router {
         "quickmark",
     ));
     auth.refresh().await.expect("JWKS 预热");
+    let auth = AuthService::from_jwks(auth);
     Router::new()
         .route(
             "/api/ping",

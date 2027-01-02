@@ -344,3 +344,22 @@ export function getTask(taskId: string): Promise<TaskInfo> {
 export function changeExamStatus(examId: number, status: string): Promise<unknown> {
   return unwrap("change_exam_status", { id: examId, status });
 }
+
+export interface AuthStatus {
+  authenticated: boolean;
+  mode: string;
+  message: string;
+}
+
+/** 登录：本机口令模式仅传 password，统一身份模式传 username + password */
+export function login(payload: { username?: string; password: string }): Promise<AuthStatus> {
+  return unwrap<AuthStatus>("login", payload);
+}
+
+export function logout(): Promise<AuthStatus> {
+  return unwrap<AuthStatus>("logout");
+}
+
+export function authStatus(): Promise<AuthStatus> {
+  return unwrap<AuthStatus>("auth_status");
+}

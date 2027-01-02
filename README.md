@@ -124,12 +124,25 @@ npm run tauri dev
 
 单机最小形态下服务端 + PG + 客户端都在一台教师机，服务端只监听 `127.0.0.1`。
 
+### 登录与鉴权（第 5 步）
+
+默认 `QUICKMARK_AUTH_MODE=local`，教师机独立运行，不依赖 `drafftink-id`：
+
+- 未设置 `QUICKMARK_LOCAL_PASSWORD` 时，服务端启动随机生成 12 位口令并打印到控制台；也可设固定口令。
+- 客户端启动显示登录页，口令登录由 Rust 壳换取 HS256 token（`AccessClaims` 契约同形状），持久化到本机会话文件，前端不接触令牌内容。
+- `POST /api/auth/login` 免鉴权；其余业务路由需 `Authorization: Bearer <token>`；`GET /api/auth/me` 返回当前身份与模式；连续 5 次错误口令锁定 60 秒。
+- 切到统一身份：`QUICKMARK_AUTH_MODE=id` + `ID_BASE_URL`，登录代理到 `drafftink-id` 的 `/api/id/token`，验签走 JWKS 公钥（RS256）。两种模式客户端登录界面一致。
+- 兼容既有自动化：客户端仍支持 `QUICKMARK_TOKEN` 环境变量覆盖会话令牌。
+
 ## 验证接口
 
 ```bash
 curl http://127.0.0.1:8080/api/health
-curl http://127.0.0.1:8080/api/templates                 # 每个名字的最新版本
-curl http://127.0.0.1:8080/api/templates/1/versions     # 版本历史
+TOKEN=$(curl -sS -X POST -H 'Content-Type: application/json' \
+  -d '{"password":"<本机口令>"}' http://127.0.0.1:8080/api/auth/login \
+  | python3 -c "import json,sys; print(json.load(sys.stdin)['data']['accessToken'])")
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/templates
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/auth/me
 ```
 
 响应遵循统一信封 `{ "code": 0, "data": ..., "message": "" }`（§6.2）。
